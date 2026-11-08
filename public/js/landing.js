@@ -140,6 +140,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         // Initialize Pay Fixed Cost Modal
         initPayFixedCostModal();
 
+        // Initialize Notification Dropdown
+        initNotificationDropdown();
+
         // Initialize Trend Summary Collapse
         initTrendSummaryCollapse();
 
@@ -363,7 +366,7 @@ function refreshDashboard(allExpenses, monthKey) {
     renderTransactionHistory(allExpenses, month, year);
     updateCategorySpending(allExpenses, month, year);
     updateMonthlyInsights(allExpenses, month, year);
-    renderMonthlyFixedCosts(allExpenses, allFixedCostsCache, month, year);
+    updateFixedCostNotifications(allExpenses, allFixedCostsCache);
 }
 
 function initFilterBar() {
@@ -1247,35 +1250,37 @@ async function updateDashboardTotals(expenses, refMonth, refYear) {
 }
 
 /**
- * Render Monthly Fixed Costs in Dashboard Widget
+ * Update Fixed Cost Notifications (Bell Badge & Dropdown List)
+ * Only displays items that are due today or overdue in the current month
  */
-function renderMonthlyFixedCosts(expenses, fixedCosts, refMonth, refYear) {
-    const container = document.getElementById('monthlyFixedCostList');
-    const subtext = document.getElementById('monthlyFixedCostSubtext');
-    if (!container) return;
+function updateFixedCostNotifications(expenses, fixedCosts) {
+    const badge = document.getElementById('notificationBadge');
+    const countElem = document.getElementById('notificationDueCount');
+    const listElem = document.getElementById('notificationList');
+    if (!badge || !listElem) return;
 
     if (!Array.isArray(fixedCosts) || fixedCosts.length === 0) {
-        container.innerHTML = `
-            <div class="flex flex-col items-center justify-center h-28 text-slate-500 font-medium text-xs">
-                <i class="fa-solid fa-calendar-check text-2xl mb-1.5 opacity-30"></i>
-                <p>ยังไม่มีรายการ Fixed Cost</p>
+        badge.classList.add('hidden');
+        if (countElem) {
+            countElem.textContent = '0 รายการ';
+            countElem.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-surface-2 text-slate-400 border border-slate-border/50';
+        }
+        listElem.innerHTML = `
+            <div class="flex flex-col items-center justify-center py-6 text-slate-400 font-medium text-xs text-center">
+                <i class="fa-solid fa-calendar-check text-2xl mb-1.5 opacity-30 text-slate-500"></i>
+                <p class="text-white font-bold text-xs mb-0.5">ยังไม่มีรายการ Fixed Cost</p>
                 <a href="fixed-cost.html" class="text-mint hover:underline text-[11px] mt-1">คลิกที่นี่เพื่อเพิ่มรายการ</a>
             </div>
         `;
-        if (subtext) subtext.textContent = 'ยังไม่มีข้อมูล';
         return;
     }
 
     const today = new Date();
-    const currentM = refMonth || today.getMonth() + 1;
-    const currentY = refYear || today.getFullYear();
-    const isCurrentMonth = (today.getFullYear() === currentY && (today.getMonth() + 1) === currentM);
-    const isPastMonth = (today.getFullYear() > currentY || (today.getFullYear() === currentY && (today.getMonth() + 1) > currentM));
+    const currentM = today.getMonth() + 1;
+    const currentY = today.getFullYear();
+    const currentDay = today.getDate();
 
-    let paidCount = 0;
-    let totalEligibleCount = 0;
-
-    const processedItems = [];
+    const dueItems = [];
 
     fixedCosts.forEach(item => {
         // 1. Check end_date expiration
@@ -1290,102 +1295,106 @@ function renderMonthlyFixedCosts(expenses, fixedCosts, refMonth, refYear) {
             }
         }
 
-        // 2. Cumulative payments across ALL time for progress bar
+        // 2. Cumulative payments across ALL time
         const tag = `[Fixed Cost: ${item.name}]`;
         let totalCumulativePaid = 0;
         let paidThisMonth = false;
-        let paidAmountThisMonth = 0;
 
-        expenses.forEach(exp => {
-            const noteStr = (exp.note || '').toString();
-            if (noteStr.includes(tag)) {
-                const amt = Math.abs(parseFloat(exp.amount) || 0);
-                totalCumulativePaid += amt;
+        if (Array.isArray(expenses)) {
+            expenses.forEach(exp => {
+                const noteStr = (exp.note || '').toString();
+                if (noteStr.includes(tag)) {
+                    const amt = Math.abs(parseFloat(exp.amount) || 0);
+                    totalCumulativePaid += amt;
 
-                const d = parseSheetDate(exp.date);
-                if (d && d.getFullYear() === currentY && (d.getMonth() + 1) === currentM) {
-                    paidThisMonth = true;
-                    paidAmountThisMonth += amt;
+                    const d = parseSheetDate(exp.date);
+                    if (d && d.getFullYear() === currentY && (d.getMonth() + 1) === currentM) {
+                        paidThisMonth = true;
+                    }
                 }
-            }
-        });
+            });
+        }
 
         const targetAmount = parseFloat(item.target_amount) || 0;
         const isFullyCompleted = targetAmount > 0 && totalCumulativePaid >= targetAmount;
 
-        // หากเต็มแล้วจะไม่มาแสดงให้เราเลือกจ่ายอีก
+        // If goal is fully completed, skip
         if (isFullyCompleted) {
             return;
         }
 
-        totalEligibleCount++;
+        // If already paid in the current month, skip
         if (paidThisMonth) {
-            paidCount++;
+            return;
         }
 
-        // 3. Overdue calculation
+        // 3. Due calculation: notify only if currentDay >= dueDay in the current month
         const dueDay = parseInt(item.due_day, 10) || 1;
-        let isOverdue = false;
-        if (!paidThisMonth) {
-            if (isCurrentMonth) {
-                if (today.getDate() > dueDay) {
-                    isOverdue = true;
-                }
-            } else if (isPastMonth) {
-                isOverdue = true;
-            }
+        if (currentDay < dueDay) {
+            // Not due yet, skip
+            return;
         }
 
+        const isDueToday = (currentDay === dueDay);
+        const daysOverdue = currentDay - dueDay;
         const remainingAmount = targetAmount > 0 ? Math.max(0, targetAmount - totalCumulativePaid) : 0;
-        const progressPercent = targetAmount > 0 ? Math.min(100, Math.round((totalCumulativePaid / targetAmount) * 100)) : 0;
 
-        processedItems.push({
+        dueItems.push({
             item,
             dueDay,
-            paidThisMonth,
-            paidAmountThisMonth,
-            isOverdue,
+            isDueToday,
+            daysOverdue,
             targetAmount,
-            totalCumulativePaid,
-            remainingAmount,
-            progressPercent
+            remainingAmount
         });
     });
 
-    if (subtext) {
-        subtext.textContent = `ชำระแล้ว ${paidCount}/${totalEligibleCount} รายการ`;
+    // Update Badge & Header Counter
+    const dueCount = dueItems.length;
+    if (dueCount > 0) {
+        badge.textContent = dueCount > 99 ? '99+' : String(dueCount);
+        badge.classList.remove('hidden');
+        if (countElem) {
+            countElem.textContent = `${dueCount} รายการ`;
+            countElem.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-coral/15 text-coral border border-coral/30';
+        }
+    } else {
+        badge.classList.add('hidden');
+        if (countElem) {
+            countElem.textContent = '0 รายการ';
+            countElem.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-mint/15 text-mint border border-mint/30';
+        }
     }
 
-    if (processedItems.length === 0) {
-        container.innerHTML = `
-            <div class="flex flex-col items-center justify-center h-28 text-slate-500 font-medium text-xs">
-                <i class="fa-solid fa-circle-check text-2xl text-mint mb-1.5 opacity-60"></i>
-                <p class="text-white font-bold">ไม่มีรายการที่ต้องจ่ายในเดือนนี้</p>
-                <span class="text-[10px] text-slate-400">รายการทั้งหมดอาจชำระครบถ้วนแล้ว</span>
+    // Render list
+    if (dueItems.length === 0) {
+        listElem.innerHTML = `
+            <div class="flex flex-col items-center justify-center py-6 text-slate-400 font-medium text-xs text-center">
+                <div class="w-10 h-10 rounded-full bg-mint/10 text-mint flex items-center justify-center mb-2">
+                    <i class="fa-solid fa-circle-check text-lg"></i>
+                </div>
+                <p class="text-white font-bold text-xs mb-0.5">ไม่มีรายการที่ต้องชำระในขณะนี้</p>
+                <span class="text-[10px] text-slate-400">รายการ Fixed Cost ทั้งหมดชำระครบถ้วนแล้ว 🎉</span>
             </div>
         `;
         return;
     }
 
-    // Sort: unpaid overdue first, unpaid normal next, paid last
-    processedItems.sort((a, b) => {
-        if (a.paidThisMonth !== b.paidThisMonth) return a.paidThisMonth ? 1 : -1;
-        if (a.isOverdue !== b.isOverdue) return a.isOverdue ? -1 : 1;
-        return a.dueDay - b.dueDay;
+    // Sort: overdue first (highest daysOverdue first), then due today
+    dueItems.sort((a, b) => {
+        if (a.isDueToday !== b.isDueToday) return a.isDueToday ? 1 : -1;
+        return b.daysOverdue - a.daysOverdue;
     });
 
-    container.innerHTML = processedItems.map(p => {
+    listElem.innerHTML = dueItems.map(p => {
         const item = p.item;
         return `
             <div class="p-2.5 sm:p-3 rounded-2xl border transition-all duration-200 flex flex-col gap-2 ${
-                p.paidThisMonth 
-                    ? 'bg-surface-0/40 border-mint/20 opacity-80' 
-                    : (p.isOverdue 
-                        ? 'bg-coral/10 border-coral/50 shadow-[0_0_12px_rgba(251,113,133,0.15)]' 
-                        : 'bg-surface-0/70 border-slate-border/70 hover:border-mint/30')
+                p.isDueToday 
+                    ? 'bg-amber-500/10 border-amber-500/30 hover:border-amber-500/50' 
+                    : 'bg-coral/10 border-coral/40 hover:border-coral/60 shadow-[0_0_12px_rgba(251,113,133,0.12)]'
             }">
-                
-                <!-- Row 1: Header (Title, Due day, Status badge) -->
+                <!-- Header (Title, Card, Status badge) -->
                 <div class="flex items-start justify-between gap-2">
                     <div class="min-w-0 flex-1">
                         <div class="flex items-center gap-1.5 flex-wrap">
@@ -1394,7 +1403,7 @@ function renderMonthlyFixedCosts(expenses, fixedCosts, refMonth, refYear) {
                                 ${item.type || 'ทั่วไป'}
                             </span>
                         </div>
-                        <div class="flex items-center gap-1.5 text-[10px] text-slate-400 mt-0.5">
+                        <div class="flex items-center gap-1.5 text-[10px] text-slate-400 mt-1">
                             <span class="text-slate-300 font-medium flex items-center gap-1">
                                 <i class="fa-regular fa-credit-card text-[9px] text-mint"></i> ${item.card || 'ไม่ระบุบัตร'}
                             </span>
@@ -1403,62 +1412,59 @@ function renderMonthlyFixedCosts(expenses, fixedCosts, refMonth, refYear) {
                         </div>
                     </div>
 
-                    <!-- Status Pill / Overdue Warning -->
+                    <!-- Status Pill -->
                     <div class="flex-shrink-0">
-                        ${p.paidThisMonth ? `
-                            <span class="text-[10px] font-bold text-mint bg-mint/15 border border-mint/30 px-2 py-0.5 rounded-lg flex items-center gap-1">
-                                <i class="fa-solid fa-check text-[9px]"></i> จ่ายแล้ว
-                            </span>
-                        ` : (p.isOverdue ? `
-                            <span class="text-[10px] font-extrabold text-coral bg-coral-dim border border-coral/40 px-2 py-0.5 rounded-lg flex items-center gap-1 animate-pulse">
-                                <i class="fa-solid fa-circle-exclamation text-[9px]"></i> เลยกำหนด
+                        ${p.isDueToday ? `
+                            <span class="text-[10px] font-extrabold text-amber-400 bg-amber-400/15 border border-amber-400/30 px-2 py-0.5 rounded-lg flex items-center gap-1">
+                                <i class="fa-solid fa-clock text-[9px]"></i> ครบกำหนดวันนี้
                             </span>
                         ` : `
-                            <span class="text-[10px] font-semibold text-slate-400 bg-surface-2 px-2 py-0.5 rounded-lg border border-slate-border/50">
-                                รอชำระ
+                            <span class="text-[10px] font-extrabold text-coral bg-coral-dim border border-coral/40 px-2 py-0.5 rounded-lg flex items-center gap-1 animate-pulse">
+                                <i class="fa-solid fa-circle-exclamation text-[9px]"></i> เลยกำหนด ${p.daysOverdue} วัน
                             </span>
-                        `)}
+                        `}
                     </div>
                 </div>
 
-                <!-- Row 2: Progress Bar (If Target Amount exists) -->
-                ${p.targetAmount > 0 ? `
-                    <div class="bg-surface-1/60 p-2 rounded-xl border border-slate-border/40 flex flex-col gap-1">
-                        <div class="flex items-center justify-between text-[10px]">
-                            <span class="text-slate-400 font-medium">ผ่อนแล้ว ${p.progressPercent}%</span>
-                            <span class="text-white font-bold tabular-numbers">
-                                ขาดอีก <strong class="text-coral">฿${p.remainingAmount.toLocaleString('th-TH', { minimumFractionDigits: 2 })}</strong>
-                            </span>
-                        </div>
-                        <div class="w-full bg-surface-2 rounded-full h-1.5 overflow-hidden">
-                            <div class="h-full bg-gradient-to-r from-mint to-mint-light rounded-full transition-all duration-300"
-                                style="width: ${p.progressPercent}%;"></div>
-                        </div>
-                    </div>
-                ` : ''}
-
-                <!-- Row 3: Action Button -->
-                <div class="flex items-center justify-between pt-1 border-t border-surface-3/40">
-                    <span class="text-[10px] text-slate-400">
-                        ${p.paidThisMonth ? `ยอดจ่าย: ฿${p.paidAmountThisMonth.toLocaleString('th-TH', { minimumFractionDigits: 2 })}` : (p.targetAmount > 0 ? `เป้าหมาย: ฿${p.targetAmount.toLocaleString('th-TH')}` : 'ยอดตามจริง')}
+                <!-- Footer & Action Button -->
+                <div class="flex items-center justify-between pt-1.5 border-t border-surface-3/50 text-[10px]">
+                    <span class="text-slate-400">
+                        ${p.targetAmount > 0 ? `เป้าหมาย: ฿${p.targetAmount.toLocaleString('th-TH')}` : 'ยอดตามจริง'}
                     </span>
-
-                    ${p.paidThisMonth ? `
-                        <button type="button" disabled
-                            class="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-surface-2 text-slate-500 border border-slate-border/50 cursor-not-allowed flex items-center gap-1">
-                            <i class="fa-solid fa-check"></i> ชำระเรียบร้อย
-                        </button>
-                    ` : `
-                        <button type="button" onclick="window.openPayFixedCostModal('${item.id || ''}', '${item.name}', '${item.card || ''}', ${p.dueDay}, ${p.targetAmount || 0}, ${p.remainingAmount || 0})"
-                            class="px-3 py-1 rounded-lg text-[10px] font-extrabold ${p.isOverdue ? 'bg-coral text-white hover:bg-coral-light shadow-glow-coral' : 'bg-mint text-void hover:bg-mint-light shadow-glow-mint'} transition active:scale-95 cursor-pointer flex items-center gap-1">
-                            <i class="fa-solid fa-money-bill-wave"></i> ชำระเงิน
-                        </button>
-                    `}
+                    <button type="button" onclick="window.openPayFixedCostModal('${item.id || ''}', '${item.name}', '${item.card || ''}', ${p.dueDay}, ${p.targetAmount || 0}, ${p.remainingAmount || 0})"
+                        class="px-2.5 py-1 rounded-lg text-[10px] font-extrabold ${p.isDueToday ? 'bg-amber-400 hover:bg-amber-300 text-void' : 'bg-coral hover:bg-coral-light text-white shadow-glow-coral'} transition active:scale-95 cursor-pointer flex items-center gap-1">
+                        <i class="fa-solid fa-money-bill-wave text-[9px]"></i> ชำระเงิน
+                    </button>
                 </div>
-
             </div>
         `;
     }).join('');
+}
+
+/**
+ * Initialize Notification Dropdown Popover
+ */
+function initNotificationDropdown() {
+    const btn = document.getElementById('notificationBellBtn');
+    const dropdown = document.getElementById('notificationDropdown');
+    const container = document.getElementById('notificationContainer');
+    if (!btn || !dropdown) return;
+
+    btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const isHidden = dropdown.classList.contains('hidden');
+        if (isHidden) {
+            dropdown.classList.remove('hidden');
+        } else {
+            dropdown.classList.add('hidden');
+        }
+    });
+
+    document.addEventListener('click', (e) => {
+        if (container && !container.contains(e.target)) {
+            dropdown.classList.add('hidden');
+        }
+    });
 }
 
 /**
@@ -1534,6 +1540,9 @@ function initPayFixedCostModal() {
             noteInput.value = `[Fixed Cost: ${name}]`;
         }
 
+        // Close notification popover if open
+        document.getElementById('notificationDropdown')?.classList.add('hidden');
+
         toggleModal(true);
     };
 
@@ -1592,8 +1601,7 @@ function initPayFixedCostModal() {
                 renderTransactionHistory(freshExpenses);
                 updateCategorySpending(freshExpenses);
                 updateMonthlyInsights(freshExpenses);
-                const [y, m] = (document.getElementById('globalMonthSelect')?.value || `${new Date().getFullYear()}-${new Date().getMonth()+1}`).split('-').map(Number);
-                renderMonthlyFixedCosts(freshExpenses, allFixedCostsCache, m, y);
+                updateFixedCostNotifications(freshExpenses, allFixedCostsCache);
             }
 
         } catch (err) {

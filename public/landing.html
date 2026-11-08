@@ -169,9 +169,53 @@
 
         <!-- Notification & Logout -->
         <div class="flex items-center gap-2">
-          <button type="button" class="w-9 h-9 rounded-xl bg-surface-2 hover:bg-surface-3 text-slate-300 hover:text-white flex items-center justify-center transition border border-slate-border focus:outline-none" title="การแจ้งเตือน">
-            <i class="fa-regular fa-bell text-xs"></i>
-          </button>
+          <!-- Notification Bell with Dropdown Popover -->
+          <div class="relative" id="notificationContainer">
+            <button id="notificationBellBtn" type="button" class="relative w-9 h-9 rounded-xl bg-surface-2 hover:bg-surface-3 text-slate-300 hover:text-white flex items-center justify-center transition border border-slate-border focus:outline-none cursor-pointer" title="การแจ้งเตือน">
+              <i class="fa-regular fa-bell text-xs"></i>
+              <!-- Notification Badge -->
+              <span id="notificationBadge" class="hidden absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 bg-coral text-white text-[10px] font-extrabold rounded-full flex items-center justify-center shadow-glow-coral border-2 border-surface-1">
+                0
+              </span>
+            </button>
+
+            <!-- Notification Popover Dropdown -->
+            <div id="notificationDropdown"
+              class="hidden absolute right-0 top-full mt-2 w-80 sm:w-96 bg-surface-1/95 backdrop-blur-xl border border-slate-border rounded-2xl p-4 shadow-popover z-50 animate-in fade-in zoom-in-95 duration-150">
+              
+              <div class="flex items-center justify-between pb-2.5 mb-2.5 border-b border-surface-3">
+                <div class="flex items-center gap-2">
+                  <div class="w-6 h-6 rounded-lg bg-coral/10 text-coral flex items-center justify-center text-xs">
+                    <i class="fa-solid fa-bell"></i>
+                  </div>
+                  <div>
+                    <h4 class="text-xs font-extrabold text-white leading-tight">รายการที่ถึงกำหนดชำระ</h4>
+                    <span class="text-[9px] text-slate-400 font-medium">Fixed Cost Alert</span>
+                  </div>
+                </div>
+                <span id="notificationDueCount" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-coral/15 text-coral border border-coral/30">
+                  0 รายการ
+                </span>
+              </div>
+
+              <!-- Notification Items List -->
+              <div id="notificationList" class="flex flex-col gap-2 max-h-80 overflow-y-auto pr-0.5">
+                <div class="flex flex-col items-center justify-center py-6 text-slate-400 font-medium text-xs">
+                  <i class="fa-solid fa-spinner fa-spin text-base text-mint mb-1.5"></i>
+                  <span>กำลังโหลดการแจ้งเตือน...</span>
+                </div>
+              </div>
+
+              <!-- Footer Shortcut to fixed-cost.html -->
+              <div class="pt-2.5 mt-2.5 border-t border-surface-3 flex items-center justify-between">
+                <a href="fixed-cost.html" class="text-[11px] font-bold text-mint hover:text-mint-light flex items-center gap-1.5 transition">
+                  <i class="fa-solid fa-sliders text-[10px]"></i>
+                  <span>จัดการ Fixed Cost ทั้งหมด</span>
+                  <i class="fa-solid fa-chevron-right text-[9px] ml-0.5"></i>
+                </a>
+              </div>
+            </div>
+          </div>
 
           <button onclick="logout()" class="px-3.5 py-2 rounded-xl bg-surface-2 hover:bg-red-500/15 text-slate-300 hover:text-red-400 text-xs font-bold transition flex items-center gap-1.5 border border-slate-border focus:outline-none">
             <i class="fa-solid fa-arrow-right-from-bracket text-xs"></i>
@@ -299,7 +343,7 @@
         </div>
 
         <!-- 6-Month Spending Trend -->
-        <div id="trendCard" class="glass-card p-4 sm:p-5 rounded-3xl flex flex-col transition-all duration-300">
+        <div id="trendCard" class="glass-card p-4 sm:p-5 rounded-3xl flex flex-col flex-1 min-h-0 transition-all duration-300">
           <div class="flex items-center justify-between mb-2.5 pb-2 border-b border-surface-3/70 flex-shrink-0">
             <div class="flex items-center gap-2">
               <div class="w-7 h-7 rounded-lg bg-surface-2 text-mint flex items-center justify-center text-xs">
@@ -332,34 +376,8 @@
           </div>
 
           <!-- Bar Chart Container -->
-          <div class="relative w-full h-28 sm:h-32 mt-auto">
+          <div class="relative w-full flex-1 min-h-[180px] sm:min-h-[220px] mt-2">
             <canvas id="barChart"></canvas>
-          </div>
-        </div>
-
-        <!-- Monthly Fixed Costs Checklist Card -->
-        <div id="monthlyFixedCostsCard" class="glass-card p-4 sm:p-5 rounded-3xl flex flex-col flex-1 min-h-0 transition-all duration-300">
-          <div class="flex items-center justify-between pb-2 mb-2.5 border-b border-surface-3/70 flex-shrink-0">
-            <div class="flex items-center gap-2">
-              <div class="w-7 h-7 rounded-lg bg-surface-2 text-mint flex items-center justify-center text-xs">
-                <i class="fa-solid fa-calendar-check"></i>
-              </div>
-              <div>
-                <h3 class="text-sm font-bold text-white leading-tight">Fixed Cost ประจำเดือน</h3>
-                <span id="monthlyFixedCostSubtext" class="text-[10px] text-slate-400 font-medium">รายการที่ต้องจ่าย</span>
-              </div>
-            </div>
-            <a href="fixed-cost.html" class="text-[10px] font-bold text-slate-400 hover:text-mint transition flex items-center gap-1 bg-surface-2 hover:bg-surface-3 px-2 py-1 rounded-lg border border-slate-border/50">
-              <i class="fa-solid fa-sliders text-[9px]"></i> จัดการ
-            </a>
-          </div>
-
-          <!-- Fixed Cost Items List (Scrollable) -->
-          <div id="monthlyFixedCostList" class="flex flex-col gap-2 overflow-y-auto flex-1 min-h-0 pr-0.5">
-            <div class="flex flex-col items-center justify-center h-28 text-slate-400 font-medium text-xs">
-              <i class="fa-solid fa-spinner fa-spin text-base text-mint mb-1.5"></i>
-              <span>กำลังโหลด Fixed Cost...</span>
-            </div>
           </div>
         </div>
 
@@ -725,7 +743,7 @@
   <script src="https://cdn.jsdelivr.net/npm/dayjs@1/plugin/customParseFormat.js"></script>
   <script>dayjs.extend(window.dayjs_plugin_customParseFormat);</script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <script type="module" src="js/landing.js?v=1.1.4"></script>
+  <script type="module" src="js/landing.js?v=1.1.5"></script>
 
 </body>
 
