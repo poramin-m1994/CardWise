@@ -465,11 +465,19 @@
               <h2 class="text-base sm:text-lg font-extrabold text-white tracking-tight">ประวัติรายการ</h2>
               <p class="text-[11px] text-slate-400 font-medium">รายการใช้จ่ายทั้งหมดในเดือนที่เลือก</p>
             </div>
-            <button id="toggleFilterBtn" type="button"
+            <div class="flex items-center gap-2">
+              <button id="openBulkImportBtn" type="button"
+                class="px-2.5 sm:px-3 py-1.5 rounded-xl bg-surface-2 hover:bg-surface-3 text-mint hover:text-mint-light text-xs font-bold flex items-center gap-1.5 transition border border-mint/20 hover:border-mint/40 cursor-pointer shadow-sm focus:outline-none"
+                title="อัพโหลดรูปภาพสเตทเมนต์เพื่อสแกนบันทึกหลายรายการ">
+                <i class="fa-solid fa-wand-magic-sparkles text-[11px]"></i>
+                <span class="hidden sm:inline">สแกนหลายรายการ</span>
+              </button>
+              <button id="toggleFilterBtn" type="button"
               class="w-9 h-9 rounded-xl bg-surface-2 hover:bg-surface-3 text-slate-300 hover:text-white flex items-center justify-center transition border border-slate-border cursor-pointer shadow-sm focus:outline-none focus:ring-2 focus:ring-mint/30"
               title="ค้นหา & คัดกรอง">
               <i class="fa-solid fa-filter text-xs"></i>
             </button>
+            </div>
           </div>
 
           <!-- Filter Panel (Collapsible) -->
@@ -585,6 +593,13 @@
       </div>
 
       <!-- Amount Input (Large Highlight) -->
+      <!-- Bulk Scan Quick Switch Button -->
+      <button id="openBulkImportFromModal" type="button"
+        class="w-full mb-5 py-2.5 px-3 rounded-2xl bg-surface-2 hover:bg-surface-3 text-mint hover:text-mint-light text-xs font-bold border border-mint/20 hover:border-mint/40 transition flex items-center justify-center gap-2 cursor-pointer shadow-sm">
+        <i class="fa-solid fa-wand-magic-sparkles text-sm"></i>
+        <span>อัพโหลดรูปภาพสแกนหลายรายการ (AI Bulk Scan)</span>
+      </button>
+
       <div class="mb-5">
         <label class="block text-xs font-bold text-slate-300 mb-2">จำนวนเงิน (บาท)</label>
         <div class="bg-surface-0 rounded-2xl flex items-center px-4 py-3 border border-slate-border focus-within:border-mint focus-within:ring-2 focus-within:ring-mint/20 transition">
@@ -730,6 +745,218 @@
     </div>
   </div>
 
+  
+  <!-- Bulk Import Modal (AI Statement Scanner) -->
+  <!-- Bulk Import Modal (AI Statement Scanner - Mobile-First Redesign) -->
+  <div id="bulkImportModal"
+    class="fixed inset-0 bg-void/85 backdrop-blur-md flex items-end sm:items-center justify-center z-[1100] opacity-0 pointer-events-none transition-opacity duration-300 p-0 sm:p-4">
+    
+    <div class="bg-surface-1 border border-slate-border w-full max-w-5xl rounded-t-3xl sm:rounded-3xl p-4 sm:p-6 transform translate-y-8 transition-transform duration-300 shadow-2xl relative max-h-[94vh] sm:max-h-[90vh] flex flex-col">
+      
+      <!-- Top Handle (Mobile Sheet) -->
+      <div class="sm:hidden w-12 h-1.5 bg-slate-600/50 rounded-full mx-auto mb-2 flex-shrink-0"></div>
+
+      <!-- Header -->
+      <div class="flex items-center justify-between pb-3 mb-3 border-b border-surface-3 flex-shrink-0">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-mint/10 border border-mint/20 text-mint flex items-center justify-center text-base flex-shrink-0 shadow-glow-mint/20">
+            <i class="fa-solid fa-wand-magic-sparkles"></i>
+          </div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <h2 class="text-sm sm:text-base font-extrabold text-white tracking-tight leading-tight">
+                สแกนสเตทเมนต์
+              </h2>
+              <span class="text-[9px] font-bold px-2 py-0.5 rounded-full bg-mint/15 text-mint border border-mint/30 uppercase tracking-wider inline-block">
+                AI Vision
+              </span>
+            </div>
+            <p class="text-[11px] text-slate-400 font-medium truncate">ตรวจสอบและแก้ไขรายการก่อนบันทึก</p>
+          </div>
+        </div>
+        <button id="closeBulkModal" type="button"
+          class="w-8 h-8 rounded-xl bg-surface-2 hover:bg-surface-3 text-slate-400 hover:text-white transition flex items-center justify-center border border-slate-border cursor-pointer focus:outline-none flex-shrink-0 ml-2">
+          <i class="fa-solid fa-xmark text-sm"></i>
+        </button>
+      </div>
+
+      <!-- Scrollable Content Area -->
+      <div class="flex-1 overflow-y-auto pr-0.5 sm:pr-1 space-y-3 min-h-0">
+        
+        <!-- Setup Grid: Card, Year, API Key (Collapsible after scan) -->
+        <div id="bulkSetupSection" class="p-3 bg-surface-0/70 rounded-2xl border border-slate-border space-y-2.5 transition-all duration-300">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-bold text-slate-300 flex items-center gap-1.5">
+              <i class="fa-solid fa-sliders text-mint text-xs"></i> ตั้งค่าเริ่มต้นสำหรับการสแกน
+            </span>
+            <button type="button" id="bulkToggleSetupBtn" class="hidden text-[10px] text-mint font-bold hover:underline cursor-pointer">
+              ซ่อนการตั้งค่า
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <!-- Default Card -->
+            <div>
+              <label class="block text-[10px] font-bold text-slate-400 mb-1 flex items-center gap-1">
+                <i class="fa-regular fa-credit-card text-mint"></i> บัตรเริ่มต้น
+              </label>
+              <div class="relative bg-surface-2 rounded-xl border border-slate-border px-3 py-1.5">
+                <select id="bulkDefaultCard" class="bg-transparent border-none text-white text-xs font-medium w-full outline-none p-0 focus:ring-0 appearance-none pr-6 cursor-pointer">
+                  <!-- Injected via JS -->
+                </select>
+                <i class="fa-solid fa-chevron-down text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-[8px]"></i>
+              </div>
+            </div>
+
+            <!-- Default Year -->
+            <div>
+              <label class="block text-[10px] font-bold text-slate-400 mb-1 flex items-center gap-1">
+                <i class="fa-regular fa-calendar text-mint"></i> ปีของรายการ (พ.ศ.)
+              </label>
+              <div class="relative bg-surface-2 rounded-xl border border-slate-border px-3 py-1.5">
+                <select id="bulkDefaultYear" class="bg-transparent border-none text-white text-xs font-medium w-full outline-none p-0 focus:ring-0 appearance-none pr-6 cursor-pointer">
+                  <!-- Injected via JS -->
+                </select>
+                <i class="fa-solid fa-chevron-down text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-[8px]"></i>
+              </div>
+            </div>
+
+            <!-- Gemini API Key -->
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <label class="block text-[10px] font-bold text-slate-400 flex items-center gap-1">
+                  <i class="fa-solid fa-key text-mint"></i> Gemini API Key
+                </label>
+                <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener" class="text-[9px] text-mint hover:underline font-semibold flex items-center gap-0.5">
+                  รับ Key ฟรี <i class="fa-solid fa-arrow-up-right-from-square text-[7px]"></i>
+                </a>
+              </div>
+              <div class="relative bg-surface-2 rounded-xl border border-slate-border px-3 py-1 flex items-center">
+                <input type="password" id="geminiApiKeyInput" placeholder="AIzaSy..." class="bg-transparent border-none text-white text-xs font-mono w-full outline-none p-0 focus:ring-0 pr-6 placeholder-slate-500">
+                <button type="button" id="toggleApiKeyVisibility" class="text-slate-400 hover:text-white p-1 text-xs cursor-pointer">
+                  <i class="fa-regular fa-eye" id="geminiApiKeyEyeIcon"></i>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Upload & Drop Zone -->
+        <div id="bulkDropZone" class="border-2 border-dashed border-slate-border hover:border-mint/60 bg-surface-0/40 hover:bg-surface-0/80 rounded-2xl p-4 sm:p-5 text-center transition cursor-pointer relative group">
+          <input type="file" id="bulkFileInput" multiple accept="image/*" class="absolute inset-0 opacity-0 cursor-pointer w-full h-full z-10" />
+          <div class="flex flex-col items-center justify-center pointer-events-none">
+            <div class="w-11 h-11 rounded-2xl bg-surface-2 text-mint group-hover:scale-110 flex items-center justify-center text-lg mb-1.5 transition duration-200 border border-slate-border shadow-glow-mint/10">
+              <i class="fa-solid fa-cloud-arrow-up"></i>
+            </div>
+            <h4 class="text-xs sm:text-sm font-bold text-white mb-0.5">แตะที่นี่เพื่อเลือกรูปภาพ หรือลากรูปมาวาง</h4>
+            <p class="text-[10px] text-slate-400">ภาพสลิป หรือหน้าจอประวัติบัตรเครดิต (JPG, PNG)</p>
+          </div>
+        </div>
+
+        <!-- Image Previews Bar -->
+        <div id="bulkImagePreviewContainer" class="hidden flex items-center justify-between p-2.5 bg-surface-0/60 rounded-2xl border border-slate-border">
+          <div class="flex items-center gap-2 min-w-0">
+            <div id="bulkThumbnailsScroll" class="flex items-center gap-1.5 overflow-x-auto flex-shrink-0">
+              <!-- Thumbnails -->
+            </div>
+            <div class="min-w-0">
+              <span id="bulkImageCountLabel" class="text-xs font-bold text-white block truncate">รูปภาพ 1 รูป</span>
+              <span class="text-[10px] text-mint font-medium flex items-center gap-1">
+                <i class="fa-solid fa-circle-check text-[9px]"></i> AI อ่านข้อมูลแล้ว
+              </span>
+            </div>
+          </div>
+          <button type="button" id="bulkChangeImageBtn" class="px-2.5 py-1 rounded-xl bg-surface-2 hover:bg-surface-3 text-slate-300 hover:text-white text-[11px] font-bold border border-slate-border transition flex-shrink-0">
+            เปลี่ยนรูป
+          </button>
+        </div>
+
+        <!-- AI Scanning Progress Bar / Spinner -->
+        <div id="bulkScanProgress" class="hidden p-4 bg-surface-2/90 rounded-2xl border border-mint/30 flex items-center gap-3">
+          <i class="fa-solid fa-spinner fa-spin text-mint text-xl"></i>
+          <div class="flex-1">
+            <h5 class="text-xs font-bold text-white" id="bulkScanStatusText">กำลังวิเคราะห์ข้อมูลด้วย Gemini AI...</h5>
+            <p class="text-[10px] text-slate-400">ระบบกำลังอ่านวันที่, ร้านค้า, ยอดเงิน และเลือกหมวดหมู่ให้อัตโนมัติ</p>
+          </div>
+        </div>
+
+        <!-- Review & Edit Section -->
+        <div id="bulkReviewSection" class="hidden flex flex-col space-y-2.5">
+          
+          <!-- Review Toolbar -->
+          <div class="bg-surface-2/80 p-2.5 sm:p-3 rounded-2xl border border-slate-border text-xs flex flex-col gap-2">
+            <div class="flex items-center justify-between">
+              <label class="flex items-center gap-2 cursor-pointer font-bold text-slate-200">
+                <input type="checkbox" id="bulkSelectAll" checked class="w-4 h-4 rounded bg-surface-3 border-slate-border text-mint focus:ring-mint focus:ring-offset-0 cursor-pointer">
+                <span>เลือกทั้งหมด (<span id="bulkSelectedCount" class="text-white font-extrabold">0</span>/<span id="bulkTotalCount">0</span>)</span>
+              </label>
+              <div class="bg-surface-0/90 px-3 py-1 rounded-xl border border-mint/30 flex items-center gap-1.5 shadow-glow-mint/10">
+                <span class="text-[10px] text-slate-400 font-medium">ยอดรวม:</span>
+                <span id="bulkSelectedTotal" class="text-mint font-extrabold tabular-numbers text-sm sm:text-base">฿0.00</span>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 pt-2 border-t border-surface-3/60">
+              <button type="button" id="bulkAddManualRowBtn" class="flex-1 py-1.5 px-2.5 rounded-xl bg-surface-3 hover:bg-surface-4 text-slate-200 hover:text-white text-xs font-bold transition flex items-center justify-center gap-1.5 border border-slate-border/60 cursor-pointer active:scale-95">
+                <i class="fa-solid fa-plus text-[10px] text-mint"></i>
+                <span>เพิ่มรายการ</span>
+              </button>
+              <button type="button" id="bulkClearAllBtn" class="py-1.5 px-3 rounded-xl bg-surface-3 hover:bg-red-500/20 text-slate-400 hover:text-red-400 text-xs font-bold transition flex items-center gap-1 border border-slate-border/60 cursor-pointer active:scale-95">
+                <i class="fa-solid fa-trash-can text-[10px]"></i>
+                <span>ล้าง</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Mobile Cards Container (Shown on < 640px) -->
+          <div id="bulkMobileCardList" class="sm:hidden flex flex-col gap-2.5 max-h-[50vh] overflow-y-auto pr-0.5">
+            <!-- Mobile Cards rendered dynamically -->
+          </div>
+
+          <!-- Desktop Table Container (Shown on >= 640px) -->
+          <div class="hidden sm:block overflow-x-auto rounded-2xl border border-slate-border bg-surface-0/60 max-h-[360px] overflow-y-auto">
+            <table class="w-full text-left text-xs text-slate-300">
+              <thead class="bg-surface-2 text-[10px] font-extrabold uppercase tracking-wider text-slate-400 sticky top-0 z-10 border-b border-slate-border">
+                <tr>
+                  <th class="p-3 w-10 text-center">เลือก</th>
+                  <th class="p-3 w-28">วันที่</th>
+                  <th class="p-3 min-w-[180px]">ร้านค้า / รายละเอียด</th>
+                  <th class="p-3 w-36">หมวดหมู่</th>
+                  <th class="p-3 w-36">บัตร</th>
+                  <th class="p-3 w-32 text-right">ยอดเงิน (฿)</th>
+                  <th class="p-3 w-12 text-center">ลบ</th>
+                </tr>
+              </thead>
+              <tbody id="bulkTableBody" class="divide-y divide-surface-3/60">
+                <!-- Rows injected dynamically -->
+              </tbody>
+            </table>
+          </div>
+
+        </div>
+
+      </div>
+
+      <!-- Footer & Action Buttons -->
+      <div class="pt-3 mt-2 border-t border-surface-3 flex items-center justify-between gap-2.5 flex-shrink-0 bg-surface-1">
+        <div id="bulkSavingProgress" class="hidden flex items-center gap-2 text-xs text-mint">
+          <i class="fa-solid fa-spinner fa-spin"></i>
+          <span id="bulkSavingText">กำลังบันทึกรายการ 1 จาก 5...</span>
+        </div>
+        <div class="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
+          <button type="button" id="bulkCancelBtn" class="w-1/3 sm:w-auto px-4 py-2.5 rounded-2xl bg-surface-2 hover:bg-surface-3 text-slate-300 font-bold text-xs transition border border-slate-border cursor-pointer active:scale-95 text-center">
+            ยกเลิก
+          </button>
+          <button type="button" id="bulkSaveSubmitBtn" disabled class="w-2/3 sm:w-auto px-6 py-2.5 rounded-2xl bg-gradient-to-r from-mint to-mint-hover hover:from-mint-light hover:to-mint disabled:opacity-40 disabled:cursor-not-allowed text-void font-extrabold text-xs transition-all duration-200 shadow-glow-mint flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98]">
+            <i class="fa-solid fa-check"></i>
+            <span id="bulkSaveSubmitBtnText">บันทึก 0 รายการ</span>
+          </button>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
   <!-- Toast Notification Pill -->
   <div id="toast"
     class="fixed top-6 left-1/2 -translate-x-1/2 bg-surface-1/90 backdrop-blur-xl border border-slate-border text-white px-5 py-3 rounded-2xl shadow-popover transition-all duration-300 flex items-center gap-3 z-[2000] opacity-0 -translate-y-10 border-l-4 border-l-mint pointer-events-none">
@@ -743,7 +970,7 @@
   <script src="https://cdn.jsdelivr.net/npm/dayjs@1/plugin/customParseFormat.js"></script>
   <script>dayjs.extend(window.dayjs_plugin_customParseFormat);</script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <script type="module" src="js/landing.js?v=1.1.5"></script>
+  <script type="module" src="js/landing.js?v=1.3.0"></script>
 
 </body>
 

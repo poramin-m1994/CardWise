@@ -1,9 +1,12 @@
+import { getStoredGeminiKey, setStoredGeminiKey, scanImagesWithGemini } from './gemini-scanner.js';
 import { applyTheme, toggleDarkMode } from './theme.js';
 import { checkLogin, logout } from './auth.js';
 import { fetchSheet, fetchExpenses, fetchFixedCosts, postExpense, getLastSyncTime } from './sheets.js';
 
 let allFixedCostsCache = [];
 let cachedCards = [];
+let cachedCategories = [];
+let bulkScannedItems = [];
 
 document.getElementById('themeLabel')?.addEventListener('click', toggleDarkMode);
 document.querySelector('button[onclick="logout()"]')?.addEventListener('click', logout);
@@ -57,6 +60,7 @@ function populateCards(cards) {
 }
 
 function populateCategories(categories) {
+    cachedCategories = categories || [];
     const categoryContainer = document.getElementById('categoryContainer');
     if (categoryContainer && Array.isArray(categories)) {
         categoryContainer.innerHTML = '';
@@ -139,6 +143,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         // Initialize Pay Fixed Cost Modal
         initPayFixedCostModal();
+
+        // Initialize Bulk Statement AI Scanner Modal
+        initBulkImportModal();
 
         // Initialize Notification Dropdown
         initNotificationDropdown();
@@ -1615,3 +1622,629 @@ function initPayFixedCostModal() {
 }
 
 
+
+
+/**
+ * Initialize Bulk Statement AI Scanner Modal
+ */
+function initBulkImportModal() {
+    const modal = document.getElementById('bulkImportModal');
+    const openBtn = document.getElementById('openBulkImportBtn');
+    const openFromModalBtn = document.getElementById('openBulkImportFromModal');
+    const closeBtn = document.getElementById('closeBulkModal');
+    const cancelBtn = document.getElementById('bulkCancelBtn');
+    const dropZone = document.getElementById('bulkDropZone');
+    const fileInput = document.getElementById('bulkFileInput');
+    const previewContainer = document.getElementById('bulkImagePreviewContainer');
+    const thumbnailsScroll = document.getElementById('bulkThumbnailsScroll');
+    const imageCountLabel = document.getElementById('bulkImageCountLabel');
+    const changeImageBtn = document.getElementById('bulkChangeImageBtn');
+    const scanProgress = document.getElementById('bulkScanProgress');
+    const scanStatusText = document.getElementById('bulkScanStatusText');
+    const reviewSection = document.getElementById('bulkReviewSection');
+    const tableBody = document.getElementById('bulkTableBody');
+    const mobileCardList = document.getElementById('bulkMobileCardList');
+    const selectAllCheckbox = document.getElementById('bulkSelectAll');
+    const selectedCountSpan = document.getElementById('bulkSelectedCount');
+    const totalCountSpan = document.getElementById('bulkTotalCount');
+    const selectedTotalSpan = document.getElementById('bulkSelectedTotal');
+    const addManualRowBtn = document.getElementById('bulkAddManualRowBtn');
+    const clearAllBtn = document.getElementById('bulkClearAllBtn');
+    const saveSubmitBtn = document.getElementById('bulkSaveSubmitBtn');
+    const saveSubmitBtnText = document.getElementById('bulkSaveSubmitBtnText');
+    const savingProgress = document.getElementById('bulkSavingProgress');
+    const savingText = document.getElementById('bulkSavingText');
+    const defaultCardSelect = document.getElementById('bulkDefaultCard');
+    const defaultYearSelect = document.getElementById('bulkDefaultYear');
+    const setupSection = document.getElementById('bulkSetupSection');
+    const toggleSetupBtn = document.getElementById('bulkToggleSetupBtn');
+    const apiKeyInput = document.getElementById('geminiApiKeyInput');
+    const toggleApiKeyBtn = document.getElementById('toggleApiKeyVisibility');
+    const apiKeyEyeIcon = document.getElementById('geminiApiKeyEyeIcon');
+
+    if (!modal) return;
+
+    // Load saved API Key
+    if (apiKeyInput) {
+        apiKeyInput.value = getStoredGeminiKey();
+        apiKeyInput.addEventListener('input', (e) => {
+            setStoredGeminiKey(e.target.value);
+        });
+    }
+
+    // Toggle API Key visibility
+    if (toggleApiKeyBtn && apiKeyInput) {
+        toggleApiKeyBtn.addEventListener('click', () => {
+            if (apiKeyInput.type === 'password') {
+                apiKeyInput.type = 'text';
+                apiKeyEyeIcon?.classList.replace('fa-eye', 'fa-eye-slash');
+            } else {
+                apiKeyInput.type = 'password';
+                apiKeyEyeIcon?.classList.replace('fa-eye-slash', 'fa-eye');
+            }
+        });
+    }
+
+    // Toggle Setup Section
+    toggleSetupBtn?.addEventListener('click', () => {
+        if (!setupSection) return;
+        const isHidden = setupSection.classList.contains('hidden');
+        if (isHidden) {
+            setupSection.classList.remove('hidden');
+            toggleSetupBtn.textContent = 'ซ่อนการตั้งค่า';
+        } else {
+            setupSection.classList.add('hidden');
+            toggleSetupBtn.textContent = 'แสดงการตั้งค่า';
+        }
+    });
+
+    // Populate Year selector (current B.E. year +/- 1)
+    const currentYearBE = new Date().getFullYear() + 543;
+    if (defaultYearSelect) {
+        defaultYearSelect.innerHTML = `
+            <option value="${currentYearBE}">${currentYearBE}</option>
+            <option value="${currentYearBE - 1}">${currentYearBE - 1}</option>
+            <option value="${currentYearBE + 1}">${currentYearBE + 1}</option>
+        `;
+    }
+
+    const updateDefaultCardsDropdown = () => {
+        if (!defaultCardSelect) return;
+        const currentVal = defaultCardSelect.value;
+        defaultCardSelect.innerHTML = '<option value="">(ไม่ระบุบัตรเริ่มต้น)</option>';
+        cachedCards.forEach(c => {
+            const opt = document.createElement('option');
+            opt.value = c.name;
+            opt.textContent = c.name;
+            defaultCardSelect.appendChild(opt);
+        });
+        if (currentVal && cachedCards.some(c => c.name === currentVal)) {
+            defaultCardSelect.value = currentVal;
+        } else if (cachedCards.length > 0) {
+            defaultCardSelect.value = cachedCards[0].name;
+        }
+    };
+
+    const toggleModal = (show) => {
+        if (show) {
+            updateDefaultCardsDropdown();
+            if (apiKeyInput) apiKeyInput.value = getStoredGeminiKey();
+            modal.classList.remove('opacity-0', 'pointer-events-none');
+            modal.firstElementChild?.classList.remove('translate-y-8');
+        } else {
+            modal.classList.add('opacity-0', 'pointer-events-none');
+            modal.firstElementChild?.classList.add('translate-y-8');
+        }
+    };
+
+    openBtn?.addEventListener('click', () => toggleModal(true));
+    openFromModalBtn?.addEventListener('click', () => {
+        const expenseModal = document.getElementById('expenseModal');
+        expenseModal?.classList.add('opacity-0', 'pointer-events-none');
+        toggleModal(true);
+    });
+
+    closeBtn?.addEventListener('click', () => toggleModal(false));
+    cancelBtn?.addEventListener('click', () => toggleModal(false));
+    modal.addEventListener('click', (e) => {
+        if (e.target === modal) toggleModal(false);
+    });
+
+    changeImageBtn?.addEventListener('click', () => {
+        fileInput?.click();
+    });
+
+    // Drag and Drop & File Selection
+    let selectedFiles = [];
+
+    const handleFiles = async (files) => {
+        const imageFiles = Array.from(files).filter(f => f.type.startsWith('image/'));
+        if (imageFiles.length === 0) {
+            showToast('กรุณาเลือกไฟล์รูปภาพ (JPG, PNG) เท่านั้น', 'error');
+            return;
+        }
+
+        selectedFiles = imageFiles;
+
+        // Render thumbnails preview banner
+        if (previewContainer && thumbnailsScroll) {
+            thumbnailsScroll.innerHTML = '';
+            previewContainer.classList.remove('hidden');
+            if (imageCountLabel) {
+                imageCountLabel.textContent = `รูปภาพ ${imageFiles.length} รูป`;
+            }
+
+            imageFiles.forEach(file => {
+                const imgWrap = document.createElement('div');
+                imgWrap.className = 'w-10 h-10 rounded-lg border border-slate-border overflow-hidden bg-surface-2 flex-shrink-0';
+                const img = document.createElement('img');
+                img.src = URL.createObjectURL(file);
+                img.className = 'w-full h-full object-cover';
+                imgWrap.appendChild(img);
+                thumbnailsScroll.appendChild(imgWrap);
+            });
+        }
+
+        // Start scanning automatically
+        await startScan();
+    };
+
+    fileInput?.addEventListener('change', (e) => {
+        if (e.target.files && e.target.files.length > 0) {
+            handleFiles(e.target.files);
+        }
+    });
+
+    dropZone?.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dropZone.classList.add('border-mint', 'bg-surface-0/90');
+    });
+
+    dropZone?.addEventListener('dragleave', (e) => {
+        e.preventDefault();
+        dropZone.classList.remove('border-mint', 'bg-surface-0/90');
+    });
+
+    dropZone?.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropZone.classList.remove('border-mint', 'bg-surface-0/90');
+        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+            handleFiles(e.dataTransfer.files);
+        }
+    });
+
+    const startScan = async () => {
+        const apiKey = apiKeyInput?.value?.trim();
+        if (!apiKey) {
+            showToast('กรุณาระบุ Gemini API Key ก่อนทำการสแกน', 'error');
+            apiKeyInput?.focus();
+            return;
+        }
+
+        const year = parseInt(defaultYearSelect?.value, 10) || (new Date().getFullYear() + 543);
+        const defaultCard = defaultCardSelect?.value || (cachedCards[0]?.name || '');
+        const categoriesList = cachedCategories.map(c => c.name);
+
+        // Show progress
+        if (scanProgress) scanProgress.classList.remove('hidden');
+        if (scanStatusText) scanStatusText.textContent = `กำลังส่งภาพ (${selectedFiles.length} รูป) ให้ Gemini AI วิเคราะห์...`;
+        if (reviewSection) reviewSection.classList.add('hidden');
+        if (saveSubmitBtn) saveSubmitBtn.disabled = true;
+
+        try {
+            const results = await scanImagesWithGemini(selectedFiles, {
+                apiKey,
+                year,
+                categories: categoriesList,
+                defaultCard
+            });
+
+            if (!results || results.length === 0) {
+                showToast('ไม่พบรายการธุรกรรมในภาพที่ส่งมา กรุณาตรวจสอบรูปภาพ', 'error');
+                return;
+            }
+
+            bulkScannedItems = results;
+            
+            // Auto-collapse dropzone & setup section on mobile to maximize list view
+            if (dropZone) dropZone.classList.add('hidden');
+            if (setupSection) setupSection.classList.add('hidden');
+            if (toggleSetupBtn) {
+                toggleSetupBtn.classList.remove('hidden');
+                toggleSetupBtn.textContent = 'แสดงการตั้งค่า';
+            }
+
+            renderBulkTable();
+            showToast(`สแกนสำเร็จ พบ ${results.length} รายการ!`);
+        } catch (err) {
+            console.error('Scan error:', err);
+            showToast(err.message || 'เกิดข้อผิดพลาดในการสแกนรูปภาพ', 'error');
+        } finally {
+            if (scanProgress) scanProgress.classList.add('hidden');
+        }
+    };
+
+    const renderBulkTable = () => {
+        if (!reviewSection) return;
+        if (tableBody) tableBody.innerHTML = '';
+        if (mobileCardList) mobileCardList.innerHTML = '';
+        reviewSection.classList.remove('hidden');
+
+        bulkScannedItems.forEach((item, index) => {
+            // Category options HTML
+            let catOptions = cachedCategories.map(c => 
+                `<option value="${c.name}" ${c.name === item.category ? 'selected' : ''}>${c.name}</option>`
+            ).join('');
+            if (!cachedCategories.some(c => c.name === item.category) && item.category) {
+                catOptions += `<option value="${item.category}" selected>${item.category}</option>`;
+            }
+
+            // Card options HTML
+            let cardOptions = cachedCards.map(c => 
+                `<option value="${c.name}" ${c.name === item.card ? 'selected' : ''}>${c.name}</option>`
+            ).join('');
+            if (!cachedCards.some(c => c.name === item.card) && item.card) {
+                cardOptions += `<option value="${item.card}" selected>${item.card}</option>`;
+            }
+
+            // 1. DESKTOP ROW (Table)
+            if (tableBody) {
+                const tr = document.createElement('tr');
+                tr.className = `hover:bg-surface-2/40 transition border-b border-surface-3/40 ${!item.selected ? 'opacity-40 bg-surface-1/30' : ''}`;
+                tr.dataset.id = item.id;
+
+                const badgeHtml = item.is_cashback 
+                    ? '<span class="inline-block px-1.5 py-0.5 rounded text-[9px] font-bold bg-mint/15 text-mint border border-mint/30 mr-1.5 whitespace-nowrap">Cashback</span>'
+                    : (item.is_pending_hold 
+                        ? '<span class="inline-block px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/15 text-amber-400 border border-amber-500/30 mr-1.5 whitespace-nowrap">รอบันทึก</span>' 
+                        : '');
+
+                tr.innerHTML = `
+                    <td class="p-3 text-center">
+                        <input type="checkbox" ${item.selected ? 'checked' : ''} class="bulk-item-check rounded bg-surface-3 border-slate-border text-mint focus:ring-mint focus:ring-offset-0 cursor-pointer">
+                    </td>
+                    <td class="p-2.5">
+                        <input type="text" value="${item.date}" class="w-full bg-surface-2 border border-slate-border text-white text-xs rounded-xl px-2.5 py-1.5 focus:border-mint focus:ring-1 focus:ring-mint outline-none transition font-mono">
+                    </td>
+                    <td class="p-2.5">
+                        <div class="flex items-center">
+                            ${badgeHtml}
+                            <input type="text" value="${item.note}" class="w-full bg-surface-2 border border-slate-border text-white text-xs rounded-xl px-2.5 py-1.5 focus:border-mint focus:ring-1 focus:ring-mint outline-none transition">
+                        </div>
+                    </td>
+                    <td class="p-2.5">
+                        <select class="w-full bg-surface-2 border border-slate-border text-white text-xs rounded-xl px-2 py-1.5 focus:border-mint focus:ring-1 focus:ring-mint outline-none transition cursor-pointer">
+                            ${catOptions}
+                        </select>
+                    </td>
+                    <td class="p-2.5">
+                        <select class="w-full bg-surface-2 border border-slate-border text-white text-xs rounded-xl px-2 py-1.5 focus:border-mint focus:ring-1 focus:ring-mint outline-none transition cursor-pointer">
+                            ${cardOptions}
+                        </select>
+                    </td>
+                    <td class="p-2.5 text-right">
+                        <input type="number" step="0.01" value="${item.amount}" class="w-full bg-surface-2 border border-slate-border text-white text-xs rounded-xl px-2.5 py-1.5 focus:border-mint focus:ring-1 focus:ring-mint outline-none transition text-right font-bold tabular-numbers ${item.amount < 0 ? 'text-coral' : 'text-mint'}">
+                    </td>
+                    <td class="p-2.5 text-center">
+                        <button type="button" class="w-7 h-7 rounded-lg bg-surface-2 hover:bg-red-500/20 text-slate-400 hover:text-red-400 transition flex items-center justify-center border border-slate-border/50 cursor-pointer">
+                            <i class="fa-solid fa-trash text-[10px]"></i>
+                        </button>
+                    </td>
+                `;
+
+                // Wire desktop events
+                const checkInput = tr.querySelector('.bulk-item-check');
+                checkInput?.addEventListener('change', (e) => {
+                    item.selected = e.target.checked;
+                    tr.classList.toggle('opacity-40', !item.selected);
+                    tr.classList.toggle('bg-surface-1/30', !item.selected);
+                    // Sync mobile card
+                    const mCard = mobileCardList?.querySelector(`div[data-id="${item.id}"]`);
+                    if (mCard) {
+                        mCard.classList.toggle('opacity-40', !item.selected);
+                        mCard.classList.toggle('bg-surface-1/40', !item.selected);
+                        const mCheck = mCard.querySelector('.bulk-mobile-check');
+                        if (mCheck) mCheck.checked = item.selected;
+                    }
+                    updateSummary();
+                });
+
+                const tdInputs = tr.querySelectorAll('input, select');
+                tdInputs[1]?.addEventListener('input', (e) => { item.date = e.target.value.trim(); });
+                tdInputs[2]?.addEventListener('input', (e) => { item.note = e.target.value.trim(); });
+                tdInputs[3]?.addEventListener('change', (e) => { item.category = e.target.value; });
+                tdInputs[4]?.addEventListener('change', (e) => { item.card = e.target.value; });
+                tdInputs[5]?.addEventListener('input', (e) => {
+                    const val = parseFloat(e.target.value) || 0;
+                    item.amount = val;
+                    e.target.classList.toggle('text-coral', val < 0);
+                    e.target.classList.toggle('text-mint', val >= 0);
+                    updateSummary();
+                });
+
+                tr.querySelector('button')?.addEventListener('click', () => {
+                    bulkScannedItems = bulkScannedItems.filter(i => i.id !== item.id);
+                    renderBulkTable();
+                });
+
+                tableBody.appendChild(tr);
+            }
+
+            // 2. MOBILE CARD (< 640px)
+            if (mobileCardList) {
+                const card = document.createElement('div');
+                card.className = `bg-surface-2/80 border border-slate-border rounded-2xl p-3 flex flex-col gap-2.5 transition ${!item.selected ? 'opacity-40 bg-surface-1/40' : ''}`;
+                card.dataset.id = item.id;
+
+                const badgeHtml = item.is_cashback 
+                    ? '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-mint/15 text-mint border border-mint/30"><i class="fa-solid fa-arrow-down-left text-[8px]"></i> Cashback</span>'
+                    : (item.is_pending_hold 
+                        ? '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-amber-500/15 text-amber-400 border border-amber-500/30"><i class="fa-solid fa-clock text-[8px]"></i> รายการรอบันทึก</span>' 
+                        : '');
+
+                card.innerHTML = `
+                    <!-- Card Top: Checkbox, Note Input, Delete -->
+                    <div class="flex items-start justify-between gap-2">
+                        <div class="flex items-start gap-2.5 flex-1 min-w-0">
+                            <input type="checkbox" ${item.selected ? 'checked' : ''} class="bulk-mobile-check mt-1 w-5 h-5 rounded-md bg-surface-3 border-slate-border text-mint focus:ring-mint focus:ring-offset-0 cursor-pointer flex-shrink-0">
+                            <div class="flex flex-col flex-1 min-w-0">
+                                <input type="text" value="${item.note}" class="bulk-mobile-note w-full bg-surface-1/80 border border-slate-border/80 text-white font-bold text-xs rounded-xl px-2.5 py-1.5 focus:border-mint focus:ring-1 focus:ring-mint outline-none transition placeholder-slate-500" placeholder="ชื่อร้านค้า / รายละเอียด">
+                                ${badgeHtml ? `<div class="mt-1">${badgeHtml}</div>` : ''}
+                            </div>
+                        </div>
+                        <button type="button" class="bulk-mobile-del w-8 h-8 rounded-xl bg-surface-3 hover:bg-red-500/20 text-slate-400 hover:text-red-400 transition flex items-center justify-center border border-slate-border/60 cursor-pointer flex-shrink-0 active:scale-95">
+                            <i class="fa-solid fa-trash-can text-xs"></i>
+                        </button>
+                    </div>
+
+                    <!-- Card Middle: Prominent Amount Box -->
+                    <div class="flex items-center justify-between bg-surface-0/80 rounded-xl px-3 py-2 border border-slate-border/80">
+                        <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">ยอดเงิน</span>
+                        <div class="flex items-center gap-1">
+                            <span class="text-sm font-bold ${item.amount < 0 ? 'text-coral' : 'text-mint'}">฿</span>
+                            <input type="number" step="0.01" value="${item.amount}" class="bulk-mobile-amount w-32 text-right bg-transparent text-sm sm:text-base font-extrabold tabular-numbers ${item.amount < 0 ? 'text-coral' : 'text-mint'} outline-none focus:ring-0 p-0">
+                        </div>
+                    </div>
+
+                    <!-- Card Bottom: Date, Category, Card Dropdowns -->
+                    <div class="grid grid-cols-3 gap-2 text-[10px]">
+                        <div class="flex flex-col">
+                            <span class="text-slate-400 font-semibold mb-1 flex items-center gap-1">
+                                <i class="fa-regular fa-calendar text-[9px] text-mint"></i> วันที่
+                            </span>
+                            <input type="text" value="${item.date}" class="bulk-mobile-date w-full bg-surface-1/80 border border-slate-border/80 text-white text-[11px] font-mono rounded-xl px-2 py-1.5 text-center focus:border-mint focus:ring-1 focus:ring-mint outline-none transition">
+                        </div>
+
+                        <div class="flex flex-col">
+                            <span class="text-slate-400 font-semibold mb-1 flex items-center gap-1">
+                                <i class="fa-solid fa-tag text-[9px] text-mint"></i> หมวดหมู่
+                            </span>
+                            <div class="relative">
+                                <select class="bulk-mobile-cat w-full bg-surface-1/80 border border-slate-border/80 text-white text-[11px] font-medium rounded-xl px-2 py-1.5 focus:border-mint focus:ring-1 focus:ring-mint outline-none transition appearance-none pr-5 cursor-pointer truncate">
+                                    ${catOptions}
+                                </select>
+                                <i class="fa-solid fa-chevron-down absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none text-[8px]"></i>
+                            </div>
+                        </div>
+
+                        <div class="flex flex-col">
+                            <span class="text-slate-400 font-semibold mb-1 flex items-center gap-1">
+                                <i class="fa-regular fa-credit-card text-[9px] text-mint"></i> บัตร
+                            </span>
+                            <div class="relative">
+                                <select class="bulk-mobile-card w-full bg-surface-1/80 border border-slate-border/80 text-white text-[11px] font-medium rounded-xl px-2 py-1.5 focus:border-mint focus:ring-1 focus:ring-mint outline-none transition appearance-none pr-5 cursor-pointer truncate">
+                                    ${cardOptions}
+                                </select>
+                                <i class="fa-solid fa-chevron-down absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none text-[8px]"></i>
+                            </div>
+                        </div>
+                    </div>
+                `;
+
+                // Wire mobile events
+                const mCheck = card.querySelector('.bulk-mobile-check');
+                mCheck?.addEventListener('change', (e) => {
+                    item.selected = e.target.checked;
+                    card.classList.toggle('opacity-40', !item.selected);
+                    card.classList.toggle('bg-surface-1/40', !item.selected);
+                    const dRow = tableBody?.querySelector(`tr[data-id="${item.id}"]`);
+                    if (dRow) {
+                        dRow.classList.toggle('opacity-40', !item.selected);
+                        dRow.classList.toggle('bg-surface-1/30', !item.selected);
+                        const dCheck = dRow.querySelector('.bulk-item-check');
+                        if (dCheck) dCheck.checked = item.selected;
+                    }
+                    updateSummary();
+                });
+
+                card.querySelector('.bulk-mobile-note')?.addEventListener('input', (e) => {
+                    item.note = e.target.value.trim();
+                });
+
+                card.querySelector('.bulk-mobile-del')?.addEventListener('click', () => {
+                    bulkScannedItems = bulkScannedItems.filter(i => i.id !== item.id);
+                    renderBulkTable();
+                });
+
+                const mAmt = card.querySelector('.bulk-mobile-amount');
+                mAmt?.addEventListener('input', (e) => {
+                    const val = parseFloat(e.target.value) || 0;
+                    item.amount = val;
+                    mAmt.classList.toggle('text-coral', val < 0);
+                    mAmt.classList.toggle('text-mint', val >= 0);
+                    updateSummary();
+                });
+
+                card.querySelector('.bulk-mobile-date')?.addEventListener('input', (e) => {
+                    item.date = e.target.value.trim();
+                });
+
+                card.querySelector('.bulk-mobile-cat')?.addEventListener('change', (e) => {
+                    item.category = e.target.value;
+                });
+
+                card.querySelector('.bulk-mobile-card')?.addEventListener('change', (e) => {
+                    item.card = e.target.value;
+                });
+
+                mobileCardList.appendChild(card);
+            }
+        });
+
+        updateSummary();
+    };
+
+    const updateSummary = () => {
+        const total = bulkScannedItems.length;
+        const selectedItems = bulkScannedItems.filter(i => i.selected);
+        const selectedCount = selectedItems.length;
+        const selectedSum = selectedItems.reduce((acc, i) => acc + (parseFloat(i.amount) || 0), 0);
+
+        if (totalCountSpan) totalCountSpan.textContent = total;
+        if (selectedCountSpan) selectedCountSpan.textContent = selectedCount;
+        if (selectedTotalSpan) {
+            selectedTotalSpan.textContent = `฿${selectedSum.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            selectedTotalSpan.classList.toggle('text-coral', selectedSum < 0);
+            selectedTotalSpan.classList.toggle('text-mint', selectedSum >= 0);
+        }
+
+        if (selectAllCheckbox) {
+            selectAllCheckbox.checked = total > 0 && selectedCount === total;
+            selectAllCheckbox.indeterminate = selectedCount > 0 && selectedCount < total;
+        }
+
+        if (saveSubmitBtn) {
+            saveSubmitBtn.disabled = selectedCount === 0;
+        }
+        if (saveSubmitBtnText) {
+            saveSubmitBtnText.textContent = `บันทึก ${selectedCount} รายการ`;
+        }
+    };
+
+    // Select All Checkbox
+    selectAllCheckbox?.addEventListener('change', (e) => {
+        const checked = e.target.checked;
+        bulkScannedItems.forEach(item => {
+            item.selected = checked;
+        });
+        document.querySelectorAll('.bulk-item-check, .bulk-mobile-check').forEach(input => {
+            input.checked = checked;
+            input.closest('tr')?.classList.toggle('opacity-40', !checked);
+            input.closest('tr')?.classList.toggle('bg-surface-1/30', !checked);
+            input.closest('.bulk-mobile-card, [data-id]')?.classList.toggle('opacity-40', !checked);
+            input.closest('.bulk-mobile-card, [data-id]')?.classList.toggle('bg-surface-1/40', !checked);
+        });
+        updateSummary();
+    });
+
+    // Add Manual Row
+    addManualRowBtn?.addEventListener('click', () => {
+        const year = parseInt(defaultYearSelect?.value, 10) || (new Date().getFullYear() + 543);
+        const defaultCard = defaultCardSelect?.value || (cachedCards[0]?.name || '');
+        const newRow = {
+            id: `manual_${Date.now()}_${Math.random()}`,
+            selected: true,
+            date: dayjs().format(`DD/MM/${year}`),
+            note: '',
+            amount: 0,
+            category: cachedCategories[0]?.name || 'ทั่วไป',
+            card: defaultCard,
+            is_cashback: false,
+            is_pending_hold: false
+        };
+        bulkScannedItems.push(newRow);
+        renderBulkTable();
+    });
+
+    // Clear All
+    clearAllBtn?.addEventListener('click', () => {
+        bulkScannedItems = [];
+        renderBulkTable();
+        if (previewContainer) {
+            previewContainer.classList.add('hidden');
+        }
+        if (dropZone) {
+            dropZone.classList.remove('hidden');
+        }
+        if (setupSection) {
+            setupSection.classList.remove('hidden');
+        }
+        if (toggleSetupBtn) {
+            toggleSetupBtn.classList.add('hidden');
+        }
+        selectedFiles = [];
+        if (fileInput) fileInput.value = '';
+    });
+
+    // Save Selected Items
+    saveSubmitBtn?.addEventListener('click', async () => {
+        const itemsToSave = bulkScannedItems.filter(i => i.selected);
+        if (itemsToSave.length === 0) return;
+
+        // Validation
+        for (let idx = 0; idx < itemsToSave.length; idx++) {
+            const item = itemsToSave[idx];
+            if (!item.amount || isNaN(item.amount)) {
+                showToast(`รายการที่ ${idx + 1} (${item.note || 'ไม่ระบุชื่อ'}) ยอดเงินไม่ถูกต้อง`, 'error');
+                return;
+            }
+            if (!item.card) {
+                showToast(`กรุณาระบุบัตรให้ครบทุกรายการที่เลือก`, 'error');
+                return;
+            }
+        }
+
+        // Lock UI & show saving progress
+        saveSubmitBtn.disabled = true;
+        if (savingProgress) savingProgress.classList.remove('hidden');
+        let successCount = 0;
+
+        for (let idx = 0; idx < itemsToSave.length; idx++) {
+            const item = itemsToSave[idx];
+            if (savingText) {
+                savingText.textContent = `กำลังบันทึก ${idx + 1} จาก ${itemsToSave.length} (${item.note.slice(0, 15)}...)... `;
+            }
+
+            try {
+                const data = {
+                    date: item.date,
+                    amount: item.amount,
+                    card: item.card,
+                    category: item.category,
+                    note: item.note
+                };
+
+                await postExpense(data);
+                successCount++;
+            } catch (err) {
+                console.error(`Failed to save item ${idx + 1}:`, err);
+            }
+        }
+
+        if (savingProgress) savingProgress.classList.add('hidden');
+
+        if (successCount > 0) {
+            showToast(`บันทึก ${successCount} รายการเรียบร้อยแล้ว!`);
+            toggleModal(false);
+
+            // Clear state
+            bulkScannedItems = [];
+            selectedFiles = [];
+            if (fileInput) fileInput.value = '';
+            if (dropZone) dropZone.classList.remove('hidden');
+            if (setupSection) setupSection.classList.remove('hidden');
+            if (toggleSetupBtn) toggleSetupBtn.classList.add('hidden');
+
+            // Refresh Dashboard
+            const freshExpenses = await fetchExpenses({ forceRefresh: true });
+            allExpensesCache = freshExpenses;
+            const currentMonthVal = document.getElementById('globalMonthSelect')?.value;
+            if (currentMonthVal) {
+                refreshDashboard(freshExpenses, currentMonthVal);
+            }
+        } else {
+            showToast('เกิดข้อผิดพลาดในการบันทึกข้อมูล กรุณาลองใหม่อีกครั้ง', 'error');
+            saveSubmitBtn.disabled = false;
+        }
+    });
+}
