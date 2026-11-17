@@ -702,21 +702,10 @@ function initTrendSummaryCollapse() {
     });
 }
 
-function renderDoughnutSection({
-    chartInstance,
-    chartCanvas,
-    monthElem,
-    totalElem,
-    badgeElem,
-    legendElem,
-    items,
-    isNegative,
-    colorPalette,
-    monthLabel,
-    emptyText
-}) {
-    if (!chartCanvas || !legendElem) return chartInstance;
-
+/**
+ * Aggregate transaction amounts by category (absolute values).
+ */
+function aggregateByCategory(items = []) {
     const categoryMap = {};
     let total = 0;
 
@@ -727,6 +716,80 @@ function renderDoughnutSection({
         total += amt;
     });
 
+    return { categoryMap, total };
+}
+
+/**
+ * Compute Month-over-Month comparison label, semantic badge class, and tooltip text.
+ * For positive spending (isNegative=false): decrease is favorable (mint), increase is unfavorable (coral).
+ * For negative credits/payments (isNegative=true): increase is favorable (mint), decrease is unfavorable (coral).
+ */
+function formatMomComparison(currentVal, prevVal, isNegative, prevMonthLabel = 'เดือนก่อน') {
+    const formatBaht = (v) => v.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    if (!prevVal || prevVal === 0) {
+        if (currentVal > 0) {
+            return {
+                text: 'ใหม่',
+                badgeClass: 'bg-sky-400/15 text-sky-300 border border-sky-400/25',
+                tooltip: `${prevMonthLabel}: ไม่มีรายการ`
+            };
+        }
+        return {
+            text: '0%',
+            badgeClass: 'bg-surface-2 text-slate-400 border border-slate-border/50',
+            tooltip: `${prevMonthLabel}: ฿0.00`
+        };
+    }
+
+    const diff = currentVal - prevVal;
+    const pct = (diff / prevVal) * 100;
+    const absDiffStr = formatBaht(Math.abs(diff));
+    const diffSign = diff > 0 ? '+' : diff < 0 ? '-' : '';
+    const pctSign = pct > 0 ? '+' : '';
+    const tooltip = `${prevMonthLabel}: ฿${formatBaht(prevVal)} (${diffSign}฿${absDiffStr} / ${pctSign}${pct.toFixed(1)}%)`;
+
+    if (Math.abs(pct) < 0.05) {
+        return {
+            text: '0%',
+            badgeClass: 'bg-surface-2 text-slate-400 border border-slate-border/50',
+            tooltip
+        };
+    }
+
+    const isFavorable = isNegative ? pct > 0 : pct < 0;
+    const badgeClass = isFavorable
+        ? 'bg-mint/15 text-mint border border-mint/25'
+        : 'bg-coral/15 text-coral border border-coral/25';
+
+    return {
+        text: `${pctSign}${pct.toFixed(1)}%`,
+        badgeClass,
+        tooltip
+    };
+}
+
+function renderDoughnutSection({
+    chartInstance,
+    chartCanvas,
+    monthElem,
+    totalElem,
+    badgeElem,
+    momBadgeElem,
+    legendElem,
+    items,
+    prevItems = [],
+    isNegative,
+    colorPalette,
+    monthLabel,
+    prevMonthLabel = 'เดือนก่อน',
+    emptyText
+}) {
+    if (!chartCanvas || !legendElem) return chartInstance;
+
+    const { categoryMap, total } = aggregateByCategory(items);
+    const { categoryMap: prevCategoryMap, total: prevTotal } = aggregateByCategory(prevItems);
+
     const sign = isNegative ? '-' : '';
 
     // Update Badge
@@ -735,6 +798,18 @@ function renderDoughnutSection({
             badgeElem.textContent = `${sign}฿${total.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
         } else {
             badgeElem.textContent = '฿0';
+        }
+    }
+
+    // Update Header MoM Badge
+    if (momBadgeElem) {
+        if (total === 0 && prevTotal === 0) {
+            momBadgeElem.classList.add('hidden');
+        } else {
+            const headerMom = formatMomComparison(total, prevTotal, isNegative, prevMonthLabel);
+            momBadgeElem.textContent = headerMom.text;
+            momBadgeElem.title = headerMom.tooltip;
+            momBadgeElem.className = `text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-numbers ${headerMom.badgeClass}`;
         }
     }
 
@@ -813,12 +888,19 @@ function renderDoughnutSection({
             maximumFractionDigits: 2
         });
 
+        const prevVal = prevCategoryMap[cat] || 0;
+        const mom = formatMomComparison(val, prevVal, isNegative, prevMonthLabel);
+
         const legendItem = document.createElement('div');
-        legendItem.className = "flex items-center gap-2 sm:gap-2.5 text-xs font-bold text-white min-w-0";
+        legendItem.className = "flex items-center gap-2 text-xs font-bold text-white min-w-0";
+        legendItem.title = `${cat}: ฿${formattedAmount} (${percent}%) • ${mom.tooltip}`;
         legendItem.innerHTML = `
             <div class="w-2.5 h-2.5 rounded-full flex-shrink-0" style="background-color: ${color}"></div>
-            <span class="truncate min-w-0" title="${cat} (${formattedAmount})">${cat} <span class="text-slate-400 font-normal tabular-numbers">(${formattedAmount})</span></span>
-            <span class="text-gray-400 font-normal ml-auto flex-shrink-0 pl-1">(${percent}%)</span>
+            <span class="truncate min-w-0">${cat} <span class="text-slate-400 font-normal tabular-numbers">(${formattedAmount})</span></span>
+            <div class="ml-auto flex items-center gap-1.5 flex-shrink-0 pl-1">
+                <span class="text-slate-400 font-normal tabular-numbers">(${percent}%)</span>
+                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-numbers leading-none ${mom.badgeClass}" title="${mom.tooltip}">${mom.text}</span>
+            </div>
         `;
         legendElem.appendChild(legendItem);
     });
@@ -886,18 +968,29 @@ async function updateCategorySpending(expenses, refMonth, refYear) {
         }
     }
 
+    const prevM = currentM === 1 ? 12 : currentM - 1;
+    const prevY = currentM === 1 ? currentY - 1 : currentY;
+
     const monthDate = new Date(currentY, currentM - 1, 1);
     const monthLabel = monthDate.toLocaleDateString('th-TH', { month: 'short' });
+    const prevMonthDate = new Date(prevY, prevM - 1, 1);
+    const prevMonthLabel = prevMonthDate.toLocaleDateString('th-TH', { month: 'short', year: '2-digit' });
 
     // Include all transactions in spending unless it's categorized as Income
+    const isSpendingItem = (item) => item.category !== 'รายได้' && item.category !== 'Income';
     const currentMonthExpenses = expenses.filter(item => {
         const d = parseSheetDate(item.date);
-        const isNotIncome = item.category !== 'รายได้' && item.category !== 'Income';
-        return d && d.getFullYear() === currentY && (d.getMonth() + 1) === currentM && isNotIncome;
+        return d && d.getFullYear() === currentY && (d.getMonth() + 1) === currentM && isSpendingItem(item);
+    });
+    const prevMonthExpenses = expenses.filter(item => {
+        const d = parseSheetDate(item.date);
+        return d && d.getFullYear() === prevY && (d.getMonth() + 1) === prevM && isSpendingItem(item);
     });
 
     const positiveExpenses = currentMonthExpenses.filter(item => (parseFloat(item.amount) || 0) > 0);
     const negativeExpenses = currentMonthExpenses.filter(item => (parseFloat(item.amount) || 0) < 0);
+    const prevPositiveExpenses = prevMonthExpenses.filter(item => (parseFloat(item.amount) || 0) > 0);
+    const prevNegativeExpenses = prevMonthExpenses.filter(item => (parseFloat(item.amount) || 0) < 0);
 
     // Render Positive Chart
     positiveDoughnutChart = renderDoughnutSection({
@@ -906,11 +999,14 @@ async function updateCategorySpending(expenses, refMonth, refYear) {
         monthElem: document.getElementById('positiveSpendingMonth'),
         totalElem: document.getElementById('positiveSpendingTotal'),
         badgeElem: document.getElementById('positiveSpendingBadge'),
+        momBadgeElem: document.getElementById('positiveSpendingMomBadge'),
         legendElem: document.getElementById('positiveCategoryLegend'),
         items: positiveExpenses,
+        prevItems: prevPositiveExpenses,
         isNegative: false,
         colorPalette: POSITIVE_COLORS,
         monthLabel: monthLabel,
+        prevMonthLabel: prevMonthLabel,
         emptyText: 'ไม่มียอดบวก'
     });
 
@@ -921,11 +1017,14 @@ async function updateCategorySpending(expenses, refMonth, refYear) {
         monthElem: document.getElementById('negativeSpendingMonth'),
         totalElem: document.getElementById('negativeSpendingTotal'),
         badgeElem: document.getElementById('negativeSpendingBadge'),
+        momBadgeElem: document.getElementById('negativeSpendingMomBadge'),
         legendElem: document.getElementById('negativeCategoryLegend'),
         items: negativeExpenses,
+        prevItems: prevNegativeExpenses,
         isNegative: true,
         colorPalette: NEGATIVE_COLORS,
         monthLabel: monthLabel,
+        prevMonthLabel: prevMonthLabel,
         emptyText: 'ไม่มียอดลบ'
     });
 }
