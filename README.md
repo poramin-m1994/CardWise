@@ -10,9 +10,14 @@ CardWise คือ Web Application สำหรับติดตามและ
 - 📁 แยกหมวดหมู่รายจ่ายด้วยกราฟแบบ Pie Chart
 - 📆 เลือกดูรายงานรายเดือน
 - 🌙 รองรับ Dark Mode (จำค่าธีมไว้ด้วย)
-- 🔐 ระบบล็อกอิน (ผ่าน Local Storage)
-- ☁️ ใช้ Google Sheets เป็นฐานข้อมูล (ผ่าน Google Apps Script)
+- 🔐 ระบบล็อกอินด้วย Firebase Authentication (Google Sign-In & Email/Password)
+- ☁️ ใช้ Firebase Firestore เป็นฐานข้อมูล พร้อมชั้น DTO (Data, Cards, Categories, FixedCosts) และ Offline Cache
+- 🔄 เครื่องมือ One-Time Migration สำหรับโอนข้อมูลเก่าจาก Google Sheets เข้า Firestore
+- 🔔 ระบบแจ้งเตือน Fixed Cost พร้อมปุ่ม **ชำระเงิน** และ **จ่ายแล้ว (กระทบยอด)**
 - ✅ ใช้งานได้ทั้งบนมือถือและ PC
+
+> 📘 **คู่มือการใช้งานและการตั้งค่าฉบับเต็ม**: [USER_GUIDE.md](./USER_GUIDE.md)  
+> 🔥 **คู่มือตั้งค่า Firebase & Firestore Rules**: [FIREBASE_SETUP.md](./FIREBASE_SETUP.md)
 
 ---
 
