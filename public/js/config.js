@@ -117,7 +117,7 @@ export async function loadConfig() {
   loadPromise = (async () => {
     try {
       await ensureYamlParser();
-      const response = await fetch('./config.yaml');
+      const response = await fetch('./config.yaml', { cache: 'no-cache' });
       if (!response.ok) {
         throw new Error(`HTTP error! status: ${response.status}`);
       }

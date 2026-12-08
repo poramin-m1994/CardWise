@@ -9,7 +9,7 @@ import {
   onAuthStateChanged
 } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js';
 import { getFirebaseServices } from './firebase.js';
-import { getFirebaseConfig, isFirebaseConfigured } from './config.js';
+import { getFirebaseConfig, isFirebaseConfigured } from './config.js?v=2.0.0';
 
 const SESSION_KEY = 'userSession';
 let loginPageInitialized = false;

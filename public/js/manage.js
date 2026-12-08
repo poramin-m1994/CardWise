@@ -1,5 +1,5 @@
 import { applyTheme, toggleDarkMode } from './theme.js';
-import { requireAuth, logout } from './auth.js';
+import { requireAuth, logout } from './auth.js?v=2.0.0';
 import {
   getCards,
   createCard,
@@ -10,7 +10,7 @@ import {
   updateCategory,
   deleteCategory
 } from './firestore-service.js';
-import { migrateFromGoogleSheets } from './migration.js';
+import { migrateFromGoogleSheets } from './migration.js?v=2.0.0';
 
 applyTheme();
 

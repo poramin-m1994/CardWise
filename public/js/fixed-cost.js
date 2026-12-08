@@ -1,5 +1,5 @@
 import { applyTheme, toggleDarkMode } from './theme.js';
-import { requireAuth, logout } from './auth.js';
+import { requireAuth, logout } from './auth.js?v=2.0.0';
 import {
     getFixedCosts,
     createFixedCost,

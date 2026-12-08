@@ -1,6 +1,6 @@
 import { getStoredGeminiKey, setStoredGeminiKey, scanImagesWithGemini } from './gemini-scanner.js';
 import { applyTheme, toggleDarkMode } from './theme.js';
-import { requireAuth, logout } from './auth.js';
+import { requireAuth, logout } from './auth.js?v=2.0.0';
 import {
     getTransactions,
     createTransaction,

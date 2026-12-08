@@ -15,7 +15,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js';
 
 import { getFirebaseServices } from './firebase.js';
-import { getCollectionName, getConfigSync } from './config.js';
+import { getCollectionName, getConfigSync } from './config.js?v=2.0.0';
 import {
   TransactionDTO,
   transactionConverter,

@@ -5,7 +5,7 @@
  * from the legacy Google Sheets Apps Script Web App into Firestore.
  */
 
-import { fetchLegacyGoogleSheet } from './sheets.js';
+import { fetchLegacyGoogleSheet } from './sheets.js?v=2.0.0';
 import {
   CardDTO,
   CategoryDTO,

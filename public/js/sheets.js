@@ -5,7 +5,7 @@
  * Also exports `fetchLegacyGoogleSheet(sheetName)` for the one-time Google Sheets -> Firestore migration tool.
  */
 
-import { getGoogleSheetUrl, getConfigSync } from './config.js';
+import { getGoogleSheetUrl, getConfigSync } from './config.js?v=2.0.0';
 import {
   getTransactions,
   createTransaction,
