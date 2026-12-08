@@ -264,8 +264,8 @@
         <h1 class="text-xl sm:text-2xl font-extrabold text-white tracking-tight">ภาพรวมค่าใช้จ่าย</h1>
       </div>
 
-      <!-- Month & Year Selector -->
-      <div class="relative z-30 flex items-center gap-2.5 self-start md:self-auto w-full sm:w-auto">
+      <!-- Month & Year Selector & Report Action -->
+      <div class="relative z-30 flex items-center flex-wrap sm:flex-nowrap gap-2.5 self-start md:self-auto w-full sm:w-auto">
         <input type="hidden" id="globalMonthSelect" value="" />
 
         <!-- Custom Popover Trigger -->
@@ -311,6 +311,14 @@
           class="bg-gradient-to-r from-mint to-mint-hover hover:from-mint-light hover:to-mint text-void text-xs sm:text-sm font-extrabold px-4 sm:px-5 py-2.5 rounded-2xl transition-all duration-200 shadow-glow-mint flex items-center gap-2 cursor-pointer whitespace-nowrap active:scale-[0.98] flex-shrink-0">
           <i class="fa-solid fa-magnifying-glass text-xs"></i>
           <span>ดูข้อมูล</span>
+        </button>
+
+        <!-- Generate Report Button -->
+        <button id="openReportModalBtn" type="button"
+          class="bg-surface-2 hover:bg-surface-3 border border-mint/30 hover:border-mint/60 text-mint hover:text-mint-light text-xs sm:text-sm font-bold px-3.5 sm:px-4 py-2.5 rounded-2xl transition-all duration-200 flex items-center gap-2 cursor-pointer whitespace-nowrap active:scale-[0.98] flex-shrink-0"
+          title="ออกรายงานสรุปค่าใช้จ่าย (PDF / Excel / CSV)">
+          <i class="fa-solid fa-file-export text-xs"></i>
+          <span>ออกรายงาน</span>
         </button>
       </div>
     </div>
@@ -467,11 +475,11 @@
           
           <!-- History Header & Search Toggle -->
           <div class="flex items-center justify-between mb-3 flex-shrink-0">
-            <div>
+            <div class="min-w-0 pr-2">
               <h2 class="text-base sm:text-lg font-extrabold text-white tracking-tight">ประวัติรายการ</h2>
-              <p class="text-[11px] text-slate-400 font-medium">รายการใช้จ่ายทั้งหมดในเดือนที่เลือก</p>
+              <p id="historySubtitle" class="text-[11px] text-slate-400 font-medium truncate">รายการใช้จ่ายทั้งหมดในเดือนที่เลือก</p>
             </div>
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-2 flex-shrink-0">
               <button id="openBulkImportBtn" type="button"
                 class="px-2.5 sm:px-3 py-1.5 rounded-xl bg-surface-2 hover:bg-surface-3 text-mint hover:text-mint-light text-xs font-bold flex items-center gap-1.5 transition border border-mint/20 hover:border-mint/40 cursor-pointer shadow-sm focus:outline-none"
                 title="อัพโหลดรูปภาพสเตทเมนต์เพื่อสแกนบันทึกหลายรายการ">
@@ -479,40 +487,68 @@
                 <span class="hidden sm:inline">สแกนหลายรายการ</span>
               </button>
               <button id="toggleFilterBtn" type="button"
-              class="w-9 h-9 rounded-xl bg-surface-2 hover:bg-surface-3 text-slate-300 hover:text-white flex items-center justify-center transition border border-slate-border cursor-pointer shadow-sm focus:outline-none focus:ring-2 focus:ring-mint/30"
-              title="ค้นหา & คัดกรอง">
-              <i class="fa-solid fa-filter text-xs"></i>
-            </button>
+                class="relative w-9 h-9 rounded-xl bg-surface-2 hover:bg-surface-3 text-slate-300 hover:text-white flex items-center justify-center transition border border-slate-border cursor-pointer shadow-sm focus:outline-none focus:ring-2 focus:ring-mint/30"
+                title="ค้นหา & คัดกรอง">
+                <i class="fa-solid fa-filter text-xs"></i>
+                <span id="filterActiveDot" class="hidden absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-mint shadow-[0_0_8px_rgba(52,211,153,0.8)] border-2 border-surface-1"></span>
+              </button>
             </div>
           </div>
 
           <!-- Filter Panel (Collapsible) -->
           <div id="filterPanel" class="max-h-0 overflow-hidden transition-all duration-300 ease-in-out opacity-0 flex-shrink-0">
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-3 bg-surface-0/70 rounded-2xl border border-slate-border/80 mb-3">
-              <!-- Search Keyword -->
-              <div class="relative">
-                <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                <input type="text" id="historySearch" placeholder="ค้นหารายการ..."
-                  class="w-full bg-surface-2 border border-slate-border text-white text-xs rounded-xl py-2 pl-8 pr-2.5 focus:border-mint focus:ring-1 focus:ring-mint transition outline-none placeholder-slate-500">
+            <div class="flex flex-col gap-2.5 p-3 bg-surface-0/70 rounded-2xl border border-slate-border/80 mb-3">
+              <!-- Row 1: Search, Category, Card -->
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <!-- Search Keyword -->
+                <div class="relative">
+                  <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                  <input type="text" id="historySearch" placeholder="ค้นหารายการ..."
+                    class="w-full bg-surface-2 border border-slate-border text-white text-xs rounded-xl py-2 pl-8 pr-2.5 focus:border-mint focus:ring-1 focus:ring-mint transition outline-none placeholder-slate-500">
+                </div>
+                <!-- Category Filter -->
+                <div class="relative">
+                  <i class="fa-solid fa-tag absolute left-3 top-1/2 -translate-y-1/2 text-mint text-xs"></i>
+                  <select id="historyCategoryFilter"
+                    class="w-full bg-surface-2 border border-slate-border text-white text-xs rounded-xl py-2 pl-8 pr-7 focus:border-mint focus:ring-1 focus:ring-mint transition outline-none appearance-none cursor-pointer">
+                    <option value="">ทุกหมวดหมู่</option>
+                  </select>
+                  <i class="fa-solid fa-chevron-down absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none text-[9px]"></i>
+                </div>
+                <!-- Card Filter -->
+                <div class="relative">
+                  <i class="fa-solid fa-credit-card absolute left-3 top-1/2 -translate-y-1/2 text-mint text-xs"></i>
+                  <select id="historyCardFilter"
+                    class="w-full bg-surface-2 border border-slate-border text-white text-xs rounded-xl py-2 pl-8 pr-7 focus:border-mint focus:ring-1 focus:ring-mint transition outline-none appearance-none cursor-pointer">
+                    <option value="">ทุกบัตร</option>
+                  </select>
+                  <i class="fa-solid fa-chevron-down absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none text-[9px]"></i>
+                </div>
               </div>
-              <!-- Category Filter -->
-              <div class="relative">
-                <i class="fa-solid fa-tag absolute left-3 top-1/2 -translate-y-1/2 text-mint text-xs"></i>
-                <select id="historyCategoryFilter"
-                  class="w-full bg-surface-2 border border-slate-border text-white text-xs rounded-xl py-2 pl-8 pr-7 focus:border-mint focus:ring-1 focus:ring-mint transition outline-none appearance-none cursor-pointer">
-                  <option value="">ทุกหมวดหมู่</option>
-                </select>
-                <i class="fa-solid fa-chevron-down absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none text-[9px]"></i>
+
+              <!-- Row 2: Cross-Month Date Range & Clear Button -->
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end pt-2 border-t border-surface-3/60">
+                <div>
+                  <label for="historyStartDate" class="block text-[10px] font-bold text-slate-400 mb-1">วันที่เริ่มต้น</label>
+                  <input type="date" id="historyStartDate"
+                    class="w-full bg-surface-2 border border-slate-border text-white text-xs rounded-xl py-1.5 px-2.5 focus:border-mint focus:ring-1 focus:ring-mint transition outline-none cursor-pointer [color-scheme:dark]">
+                </div>
+                <div>
+                  <label for="historyEndDate" class="block text-[10px] font-bold text-slate-400 mb-1">วันที่สิ้นสุด</label>
+                  <input type="date" id="historyEndDate"
+                    class="w-full bg-surface-2 border border-slate-border text-white text-xs rounded-xl py-1.5 px-2.5 focus:border-mint focus:ring-1 focus:ring-mint transition outline-none cursor-pointer [color-scheme:dark]">
+                </div>
+                <div>
+                  <button id="clearHistoryFiltersBtn" type="button"
+                    class="w-full py-2 px-3 rounded-xl bg-surface-2 hover:bg-surface-3 text-slate-300 hover:text-white text-xs font-bold border border-slate-border hover:border-coral/40 transition flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]">
+                    <i class="fa-solid fa-rotate-left text-[10px] text-coral"></i>
+                    <span>ล้างตัวกรอง</span>
+                  </button>
+                </div>
               </div>
-              <!-- Card Filter -->
-              <div class="relative">
-                <i class="fa-solid fa-credit-card absolute left-3 top-1/2 -translate-y-1/2 text-mint text-xs"></i>
-                <select id="historyCardFilter"
-                  class="w-full bg-surface-2 border border-slate-border text-white text-xs rounded-xl py-2 pl-8 pr-7 focus:border-mint focus:ring-1 focus:ring-mint transition outline-none appearance-none cursor-pointer">
-                  <option value="">ทุกบัตร</option>
-                </select>
-                <i class="fa-solid fa-chevron-down absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none text-[9px]"></i>
-              </div>
+
+              <!-- Inline Date Range Error -->
+              <p id="historyDateRangeError" class="hidden text-[11px] font-semibold text-coral flex items-center gap-1.5 px-1"></p>
             </div>
           </div>
 
@@ -1041,6 +1077,190 @@
     </div>
   </div>
 
+  <!-- Report Generation Modal -->
+  <div id="reportModal"
+    class="fixed inset-0 bg-void/80 backdrop-blur-md flex items-end sm:items-center justify-center z-[1060] opacity-0 pointer-events-none transition-opacity duration-300 p-0 sm:p-4">
+
+    <!-- Modal Card -->
+    <div class="bg-surface-1 border border-slate-border w-full max-w-[540px] rounded-t-3xl sm:rounded-3xl p-5 sm:p-7 transform translate-y-8 transition-transform duration-300 shadow-2xl relative max-h-[92vh] overflow-y-auto">
+
+      <!-- Top Handle (Mobile Sheet) -->
+      <div class="sm:hidden w-12 h-1.5 bg-slate-600/50 rounded-full mx-auto mb-4"></div>
+
+      <!-- Header -->
+      <div class="flex justify-between items-center mb-5">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-10 h-10 rounded-2xl bg-mint/10 border border-mint/25 text-mint flex items-center justify-center text-base flex-shrink-0">
+            <i class="fa-solid fa-file-export"></i>
+          </div>
+          <div class="min-w-0">
+            <h2 class="text-lg sm:text-xl font-extrabold text-white tracking-tight leading-tight">ออกรายงานค่าใช้จ่าย</h2>
+            <p class="text-xs text-slate-400 font-medium truncate">เลือกช่วงวันที่ ตัวกรอง และรูปแบบไฟล์ที่ต้องการ</p>
+          </div>
+        </div>
+        <button id="closeReportModal" type="button"
+          class="w-9 h-9 rounded-xl bg-surface-2 hover:bg-surface-3 text-slate-400 hover:text-white transition flex items-center justify-center border border-slate-border cursor-pointer focus:outline-none flex-shrink-0 ml-2">
+          <i class="fa-solid fa-xmark text-sm"></i>
+        </button>
+      </div>
+
+      <!-- Quick Date Range Presets -->
+      <div class="mb-4">
+        <label class="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-2">ช่วงเวลาด่วน</label>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <button type="button" data-report-preset="selected_month"
+            class="report-preset-btn py-2 px-2.5 rounded-xl bg-surface-2 hover:bg-surface-3 text-slate-300 hover:text-white text-xs font-bold border border-slate-border transition cursor-pointer active:scale-[0.98]">
+            เดือนที่เลือก
+          </button>
+          <button type="button" data-report-preset="this_month"
+            class="report-preset-btn py-2 px-2.5 rounded-xl bg-surface-2 hover:bg-surface-3 text-slate-300 hover:text-white text-xs font-bold border border-slate-border transition cursor-pointer active:scale-[0.98]">
+            เดือนนี้
+          </button>
+          <button type="button" data-report-preset="last_3_months"
+            class="report-preset-btn py-2 px-2.5 rounded-xl bg-surface-2 hover:bg-surface-3 text-slate-300 hover:text-white text-xs font-bold border border-slate-border transition cursor-pointer active:scale-[0.98]">
+            3 เดือนล่าสุด
+          </button>
+          <button type="button" data-report-preset="this_year"
+            class="report-preset-btn py-2 px-2.5 rounded-xl bg-surface-2 hover:bg-surface-3 text-slate-300 hover:text-white text-xs font-bold border border-slate-border transition cursor-pointer active:scale-[0.98]">
+            ปีนี้
+          </button>
+        </div>
+      </div>
+
+      <!-- Date Range Inputs -->
+      <div class="mb-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="reportStartDate" class="block text-xs font-bold text-slate-300 mb-1.5">วันที่เริ่มต้น <span class="text-coral">*</span></label>
+            <div class="bg-surface-0 rounded-xl flex items-center px-3 py-2.5 border border-slate-border focus-within:border-mint focus-within:ring-2 focus-within:ring-mint/20 transition">
+              <i class="fa-regular fa-calendar text-mint mr-2 text-xs"></i>
+              <input type="date" id="reportStartDate"
+                class="bg-transparent border-none text-white text-xs font-medium w-full outline-none p-0 focus:ring-0 cursor-pointer [color-scheme:dark]">
+            </div>
+          </div>
+          <div>
+            <label for="reportEndDate" class="block text-xs font-bold text-slate-300 mb-1.5">วันที่สิ้นสุด <span class="text-coral">*</span></label>
+            <div class="bg-surface-0 rounded-xl flex items-center px-3 py-2.5 border border-slate-border focus-within:border-mint focus-within:ring-2 focus-within:ring-mint/20 transition">
+              <i class="fa-regular fa-calendar text-mint mr-2 text-xs"></i>
+              <input type="date" id="reportEndDate"
+                class="bg-transparent border-none text-white text-xs font-medium w-full outline-none p-0 focus:ring-0 cursor-pointer [color-scheme:dark]">
+            </div>
+          </div>
+        </div>
+        <p id="reportDateError" class="hidden text-xs font-semibold text-coral mt-2 flex items-center gap-1.5"></p>
+      </div>
+
+      <!-- Optional Filters -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+        <div>
+          <label for="reportCategoryFilter" class="block text-xs font-bold text-slate-300 mb-1.5">หมวดหมู่ (ไม่บังคับ)</label>
+          <div class="bg-surface-0 rounded-xl flex items-center px-3 py-2.5 relative border border-slate-border focus-within:border-mint transition">
+            <i class="fa-solid fa-tag text-mint mr-2 text-xs"></i>
+            <select id="reportCategoryFilter"
+              class="bg-transparent border-none text-white text-xs font-medium w-full outline-none p-0 focus:ring-0 appearance-none pr-6 cursor-pointer">
+              <option value="" class="bg-surface-1">ทุกหมวดหมู่</option>
+            </select>
+            <i class="fa-solid fa-chevron-down text-slate-400 absolute right-3 pointer-events-none text-[9px]"></i>
+          </div>
+        </div>
+        <div>
+          <label for="reportCardFilter" class="block text-xs font-bold text-slate-300 mb-1.5">บัตรเครดิต / บัญชี (ไม่บังคับ)</label>
+          <div class="bg-surface-0 rounded-xl flex items-center px-3 py-2.5 relative border border-slate-border focus-within:border-mint transition">
+            <i class="fa-regular fa-credit-card text-mint mr-2 text-xs"></i>
+            <select id="reportCardFilter"
+              class="bg-transparent border-none text-white text-xs font-medium w-full outline-none p-0 focus:ring-0 appearance-none pr-6 cursor-pointer">
+              <option value="" class="bg-surface-1">ทุกบัตร</option>
+            </select>
+            <i class="fa-solid fa-chevron-down text-slate-400 absolute right-3 pointer-events-none text-[9px]"></i>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live Preview Summary Card -->
+      <div class="bg-surface-0/80 rounded-2xl border border-slate-border p-3.5 sm:p-4 mb-5">
+        <div class="flex items-center justify-between pb-2.5 mb-2.5 border-b border-surface-3/70">
+          <span class="text-[11px] font-extrabold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+            <i class="fa-solid fa-chart-simple text-mint"></i> สรุปข้อมูลที่จะออกรายงาน
+          </span>
+          <span id="reportPreviewCount" class="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-mint/15 text-mint border border-mint/30 tabular-numbers">
+            0 รายการ
+          </span>
+        </div>
+        <div class="grid grid-cols-3 gap-2.5">
+          <div class="bg-surface-1/80 rounded-xl p-2.5 border border-slate-border/60">
+            <span class="text-[10px] font-bold text-slate-400 block mb-0.5">ยอดสุทธิ</span>
+            <span id="reportPreviewNet" class="text-xs sm:text-sm font-extrabold text-white tabular-numbers block truncate">฿0.00</span>
+          </div>
+          <div class="bg-surface-1/80 rounded-xl p-2.5 border border-slate-border/60">
+            <span class="text-[10px] font-bold text-slate-400 block mb-0.5">ยอดบวก (+)</span>
+            <span id="reportPreviewPositive" class="text-xs sm:text-sm font-extrabold text-mint tabular-numbers block truncate">฿0.00</span>
+          </div>
+          <div class="bg-surface-1/80 rounded-xl p-2.5 border border-slate-border/60">
+            <span class="text-[10px] font-bold text-slate-400 block mb-0.5">ยอดลบ (-)</span>
+            <span id="reportPreviewNegative" class="text-xs sm:text-sm font-extrabold text-coral tabular-numbers block truncate">฿0.00</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Export Format Selector -->
+      <div class="mb-6">
+        <label class="block text-xs font-bold text-slate-300 mb-2">รูปแบบไฟล์รายงาน</label>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <label class="cursor-pointer">
+            <input type="radio" name="reportFormat" value="print" checked class="sr-only peer">
+            <div class="p-3 rounded-2xl bg-surface-0 border border-slate-border text-slate-300 hover:bg-surface-2 transition flex sm:flex-col items-center sm:items-start gap-2.5 sm:gap-1.5 peer-checked:border-mint peer-checked:bg-mint/10 peer-checked:text-white peer-checked:shadow-glow-mint/20">
+              <div class="w-8 h-8 rounded-xl bg-surface-2 text-mint flex items-center justify-center text-sm flex-shrink-0">
+                <i class="fa-solid fa-print"></i>
+              </div>
+              <div>
+                <span class="text-xs font-extrabold block leading-tight">เอกสารพร้อมพิมพ์ / PDF</span>
+                <span class="text-[10px] text-slate-400 block mt-0.5">จัดหน้า A4 พร้อมกราฟสรุป</span>
+              </div>
+            </div>
+          </label>
+          <label class="cursor-pointer">
+            <input type="radio" name="reportFormat" value="excel" class="sr-only peer">
+            <div class="p-3 rounded-2xl bg-surface-0 border border-slate-border text-slate-300 hover:bg-surface-2 transition flex sm:flex-col items-center sm:items-start gap-2.5 sm:gap-1.5 peer-checked:border-mint peer-checked:bg-mint/10 peer-checked:text-white peer-checked:shadow-glow-mint/20">
+              <div class="w-8 h-8 rounded-xl bg-surface-2 text-mint flex items-center justify-center text-sm flex-shrink-0">
+                <i class="fa-solid fa-file-excel"></i>
+              </div>
+              <div>
+                <span class="text-xs font-extrabold block leading-tight">Excel (.xlsx)</span>
+                <span class="text-[10px] text-slate-400 block mt-0.5">แยกชีตสรุป & รายการ</span>
+              </div>
+            </div>
+          </label>
+          <label class="cursor-pointer">
+            <input type="radio" name="reportFormat" value="csv" class="sr-only peer">
+            <div class="p-3 rounded-2xl bg-surface-0 border border-slate-border text-slate-300 hover:bg-surface-2 transition flex sm:flex-col items-center sm:items-start gap-2.5 sm:gap-1.5 peer-checked:border-mint peer-checked:bg-mint/10 peer-checked:text-white peer-checked:shadow-glow-mint/20">
+              <div class="w-8 h-8 rounded-xl bg-surface-2 text-mint flex items-center justify-center text-sm flex-shrink-0">
+                <i class="fa-solid fa-file-csv"></i>
+              </div>
+              <div>
+                <span class="text-xs font-extrabold block leading-tight">CSV (.csv)</span>
+                <span class="text-[10px] text-slate-400 block mt-0.5">รองรับภาษาไทย UTF-8</span>
+              </div>
+            </div>
+          </label>
+        </div>
+      </div>
+
+      <!-- Footer Buttons -->
+      <div class="flex items-center gap-2.5 pt-3 border-t border-surface-3">
+        <button type="button" id="cancelReportModalBtn"
+          class="w-1/3 sm:w-auto px-5 py-3 rounded-2xl bg-surface-2 hover:bg-surface-3 text-slate-300 hover:text-white font-bold text-xs sm:text-sm transition border border-slate-border cursor-pointer active:scale-[0.98]">
+          ยกเลิก
+        </button>
+        <button type="button" id="generateReportSubmitBtn"
+          class="flex-1 bg-gradient-to-r from-mint to-mint-hover hover:from-mint-light hover:to-mint disabled:opacity-40 disabled:cursor-not-allowed text-void font-extrabold text-xs sm:text-sm py-3 px-5 rounded-2xl transition-all duration-200 shadow-glow-mint active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2">
+          <i class="fa-solid fa-file-export"></i>
+          <span>ออกรายงาน</span>
+        </button>
+      </div>
+
+    </div>
+  </div>
+
   <!-- Toast Notification Pill -->
   <div id="toast"
     class="fixed top-6 left-1/2 -translate-x-1/2 bg-surface-1/90 backdrop-blur-xl border border-slate-border text-white px-5 py-3 rounded-2xl shadow-popover transition-all duration-300 flex items-center gap-3 z-[2000] opacity-0 -translate-y-10 border-l-4 border-l-mint pointer-events-none">
@@ -1054,6 +1274,7 @@
   <script src="https://cdn.jsdelivr.net/npm/dayjs@1/plugin/customParseFormat.js"></script>
   <script>dayjs.extend(window.dayjs_plugin_customParseFormat);</script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <script type="module" src="js/landing.js?v=2.0.0"></script>
 
 </body>

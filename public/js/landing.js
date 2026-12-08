@@ -13,6 +13,8 @@ import {
     getLastSyncTime
 } from './firestore-service.js';
 import { beToIsoDate, isoToBeDate, TransactionDTO } from './dto/index.js';
+import { filterTransactions, validateDateRange, getDateRangePreset, buildReportData } from './report-utils.js';
+import { downloadReportCsv, downloadReportExcel, openPrintableReport } from './report-exporter.js';
 
 let allFixedCostsCache = [];
 let cachedCards = [];
@@ -200,6 +202,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         // Initialize Bulk Statement AI Scanner Modal
         initBulkImportModal();
+
+        // Initialize Report Generation Modal
+        initReportModal();
 
         // Initialize Notification Dropdown
         initNotificationDropdown();
@@ -413,6 +418,18 @@ function initGlobalFilter(expenses) {
     if (searchBtn) {
         searchBtn.addEventListener('click', () => {
             const key = hiddenInput.value || `${selectedYear}-${String(selectedMonth).padStart(2, '0')}`;
+
+            // Clear cross-month date range filter when switching global month
+            const historyStartDate = document.getElementById('historyStartDate');
+            const historyEndDate = document.getElementById('historyEndDate');
+            const historyDateRangeError = document.getElementById('historyDateRangeError');
+            if (historyStartDate) historyStartDate.value = '';
+            if (historyEndDate) historyEndDate.value = '';
+            if (historyDateRangeError) {
+                historyDateRangeError.textContent = '';
+                historyDateRangeError.classList.add('hidden');
+            }
+            isCrossMonthFilterActive = false;
             
             searchBtn.disabled = true;
             const originalContent = searchBtn.innerHTML;
@@ -441,6 +458,107 @@ function refreshDashboard(allExpenses, monthKey) {
     updateFixedCostNotifications(allExpenses, allFixedCostsCache);
 }
 
+let isCrossMonthFilterActive = false;
+
+function applyHistoryFilters({ resetPage = true } = {}) {
+    const searchInput = document.getElementById('historySearch');
+    const catFilter = document.getElementById('historyCategoryFilter');
+    const cardFilter = document.getElementById('historyCardFilter');
+    const startDateInput = document.getElementById('historyStartDate');
+    const endDateInput = document.getElementById('historyEndDate');
+    const dateErrorEl = document.getElementById('historyDateRangeError');
+    const subtitleEl = document.getElementById('historySubtitle');
+    const activeDot = document.getElementById('filterActiveDot');
+
+    const query = (searchInput?.value || '').trim();
+    const startDate = startDateInput?.value || '';
+    const endDate = endDateInput?.value || '';
+    let category = catFilter?.value || '';
+    let card = cardFilter?.value || '';
+
+    const hasAnyFilter = Boolean(query || category || card || startDate || endDate);
+    if (activeDot) {
+        activeDot.classList.toggle('hidden', !hasAnyFilter);
+    }
+
+    const hasDateRange = Boolean(startDate || endDate);
+
+    if (hasDateRange) {
+        const { valid, error } = validateDateRange(startDate, endDate, { requireBoth: false });
+        if (!valid) {
+            if (dateErrorEl) {
+                dateErrorEl.innerHTML = `<i class="fa-solid fa-circle-exclamation text-coral"></i><span>${escapeHtml(error || 'ช่วงวันที่ไม่ถูกต้อง')}</span>`;
+                dateErrorEl.classList.remove('hidden');
+            }
+            return;
+        }
+
+        if (dateErrorEl) {
+            dateErrorEl.textContent = '';
+            dateErrorEl.classList.add('hidden');
+        }
+
+        if (!isCrossMonthFilterActive) {
+            isCrossMonthFilterActive = true;
+            updateFilterDropdowns(allExpensesCache, true);
+        }
+
+        category = catFilter?.value || '';
+        card = cardFilter?.value || '';
+
+        const filtered = filterTransactions(allExpensesCache, {
+            query,
+            category,
+            card,
+            startDate,
+            endDate
+        });
+
+        if (subtitleEl) {
+            const startBe = startDate ? isoToBeDate(startDate) : '';
+            const endBe = endDate ? isoToBeDate(endDate) : '';
+            if (startBe && endBe) {
+                subtitleEl.textContent = `ช่วงวันที่ ${startBe} - ${endBe}`;
+            } else if (startBe) {
+                subtitleEl.textContent = `ตั้งแต่ ${startBe}`;
+            } else if (endBe) {
+                subtitleEl.textContent = `ถึง ${endBe}`;
+            }
+        }
+
+        if (resetPage) transactionCurrentPage = 1;
+        renderTransactionList(filtered);
+        return;
+    }
+
+    // Both date inputs are empty: filter within the selected global month
+    if (dateErrorEl) {
+        dateErrorEl.textContent = '';
+        dateErrorEl.classList.add('hidden');
+    }
+
+    if (isCrossMonthFilterActive) {
+        isCrossMonthFilterActive = false;
+        updateFilterDropdowns(loadedExpenses, true);
+    }
+
+    category = catFilter?.value || '';
+    card = cardFilter?.value || '';
+
+    const filtered = filterTransactions(loadedExpenses, {
+        query,
+        category,
+        card
+    });
+
+    if (subtitleEl) {
+        subtitleEl.textContent = 'รายการใช้จ่ายทั้งหมดในเดือนที่เลือก';
+    }
+
+    if (resetPage) transactionCurrentPage = 1;
+    renderTransactionList(filtered);
+}
+
 function initFilterBar() {
     const filterPanel = document.getElementById('filterPanel');
     const toggleFilterBtn = document.getElementById('toggleFilterBtn');
@@ -450,10 +568,10 @@ function initFilterBar() {
     const toggle = () => {
         if (filterPanel.classList.contains('max-h-0')) {
             filterPanel.classList.remove('max-h-0', 'opacity-0', 'mb-0');
-            filterPanel.classList.add('max-h-96', 'opacity-100', 'mb-6');
+            filterPanel.classList.add('max-h-[420px]', 'opacity-100', 'mb-3');
         } else {
             filterPanel.classList.add('max-h-0', 'opacity-0', 'mb-0');
-            filterPanel.classList.remove('max-h-96', 'opacity-100', 'mb-6');
+            filterPanel.classList.remove('max-h-[420px]', 'opacity-100', 'mb-3');
         }
     };
 
@@ -463,39 +581,56 @@ function initFilterBar() {
     const searchInput = document.getElementById('historySearch');
     const catFilter = document.getElementById('historyCategoryFilter');
     const cardFilter = document.getElementById('historyCardFilter');
+    const startDateInput = document.getElementById('historyStartDate');
+    const endDateInput = document.getElementById('historyEndDate');
+    const clearBtn = document.getElementById('clearHistoryFiltersBtn');
 
-    const runFilter = () => {
-        const query = (searchInput.value || "").toLowerCase();
-        const cat = catFilter.value;
-        const card = cardFilter.value;
+    searchInput?.addEventListener('input', () => applyHistoryFilters({ resetPage: true }));
+    catFilter?.addEventListener('change', () => applyHistoryFilters({ resetPage: true }));
+    cardFilter?.addEventListener('change', () => applyHistoryFilters({ resetPage: true }));
+    startDateInput?.addEventListener('change', () => applyHistoryFilters({ resetPage: true }));
+    endDateInput?.addEventListener('change', () => applyHistoryFilters({ resetPage: true }));
 
-        const filtered = loadedExpenses.filter(item => {
-            const matchesSearch = !query || (item.note && item.note.toLowerCase().includes(query)) || (item.category && item.category.toLowerCase().includes(query));
-            const matchesCat = !cat || item.category === cat;
-            const matchesCard = !card || item.card === card;
-            return matchesSearch && matchesCat && matchesCard;
-        });
+    clearBtn?.addEventListener('click', () => {
+        if (searchInput) searchInput.value = '';
+        if (catFilter) catFilter.value = '';
+        if (cardFilter) cardFilter.value = '';
+        if (startDateInput) startDateInput.value = '';
+        if (endDateInput) endDateInput.value = '';
 
-        transactionCurrentPage = 1;
-        renderTransactionList(filtered);
-    };
+        const dateErrorEl = document.getElementById('historyDateRangeError');
+        if (dateErrorEl) {
+            dateErrorEl.textContent = '';
+            dateErrorEl.classList.add('hidden');
+        }
 
-    searchInput.addEventListener('input', runFilter);
-    catFilter.addEventListener('change', runFilter);
-    cardFilter.addEventListener('change', runFilter);
+        isCrossMonthFilterActive = false;
+        updateFilterDropdowns(loadedExpenses, false);
+        applyHistoryFilters({ resetPage: true });
+    });
 }
 
-function updateFilterDropdowns(expenses) {
+function updateFilterDropdowns(expenses, preserveSelection = true) {
     const catFilter = document.getElementById('historyCategoryFilter');
     const cardFilter = document.getElementById('historyCardFilter');
     
     if (!catFilter || !cardFilter) return;
 
-    const categories = [...new Set(expenses.map(e => e.category))].filter(Boolean).sort();
-    const cards = [...new Set(expenses.map(e => e.card))].filter(Boolean).sort();
+    const prevCat = preserveSelection ? catFilter.value : '';
+    const prevCard = preserveSelection ? cardFilter.value : '';
 
-    catFilter.innerHTML = '<option value="">ทุกหมวดหมู่</option>' + categories.map(c => `<option value="${c}">${c}</option>`).join('');
-    cardFilter.innerHTML = '<option value="">ทุกบัตร</option>' + cards.map(c => `<option value="${c}">${c}</option>`).join('');
+    const categories = [...new Set((expenses || []).map(e => e.category))].filter(Boolean).sort();
+    const cards = [...new Set((expenses || []).map(e => e.card))].filter(Boolean).sort();
+
+    catFilter.innerHTML = '<option value="">ทุกหมวดหมู่</option>' + categories.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+    cardFilter.innerHTML = '<option value="">ทุกบัตร</option>' + cards.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+
+    if (prevCat && categories.includes(prevCat)) {
+        catFilter.value = prevCat;
+    }
+    if (prevCard && cards.includes(prevCard)) {
+        cardFilter.value = prevCard;
+    }
 }
 
 let selectedCategory = '';
@@ -1204,14 +1339,19 @@ async function renderTransactionHistory(expenses, refMonth, refYear) {
         return d && d.getFullYear() === currentY && (d.getMonth() + 1) === currentM;
     });
 
-    // Reset pagination to first page when month changes
-    transactionCurrentPage = 1;
+    const startDateVal = document.getElementById('historyStartDate')?.value || '';
+    const endDateVal = document.getElementById('historyEndDate')?.value || '';
+    const hasDateRange = Boolean(startDateVal || endDateVal);
 
-    // Populate dropdowns based on this month's data
-    updateFilterDropdowns(loadedExpenses);
-
-    // Initial render
-    renderTransactionList(loadedExpenses);
+    if (hasDateRange) {
+        isCrossMonthFilterActive = true;
+        updateFilterDropdowns(allExpensesCache, true);
+        applyHistoryFilters({ resetPage: false });
+    } else {
+        isCrossMonthFilterActive = false;
+        updateFilterDropdowns(loadedExpenses, true);
+        applyHistoryFilters({ resetPage: true });
+    }
 }
 
 function initTransactionPagination() {
@@ -2866,6 +3006,224 @@ function initBulkImportModal() {
             if (savingProgress) savingProgress.classList.add('hidden');
             showToast(err?.message || 'เกิดข้อผิดพลาดในการบันทึกข้อมูล กรุณาลองใหม่อีกครั้ง', 'error');
             saveSubmitBtn.disabled = false;
+        }
+    });
+}
+
+function initReportModal() {
+    const openBtn = document.getElementById('openReportModalBtn');
+    const modal = document.getElementById('reportModal');
+    const closeBtn = document.getElementById('closeReportModal');
+    const cancelBtn = document.getElementById('cancelReportModalBtn');
+    const submitBtn = document.getElementById('generateReportSubmitBtn');
+    const startDateInput = document.getElementById('reportStartDate');
+    const endDateInput = document.getElementById('reportEndDate');
+    const dateErrorEl = document.getElementById('reportDateError');
+    const categorySelect = document.getElementById('reportCategoryFilter');
+    const cardSelect = document.getElementById('reportCardFilter');
+    const previewCountEl = document.getElementById('reportPreviewCount');
+    const previewNetEl = document.getElementById('reportPreviewNet');
+    const previewPositiveEl = document.getElementById('reportPreviewPositive');
+    const previewNegativeEl = document.getElementById('reportPreviewNegative');
+
+    if (!modal || !openBtn) return;
+
+    const presetBtns = Array.from(modal.querySelectorAll('[data-report-preset]'));
+    const PRESET_DEFAULT_CLASS = 'report-preset-btn py-2 px-2.5 rounded-xl bg-surface-2 hover:bg-surface-3 text-slate-300 hover:text-white text-xs font-bold border border-slate-border transition cursor-pointer active:scale-[0.98]';
+    const PRESET_ACTIVE_CLASS = 'report-preset-btn py-2 px-2.5 rounded-xl bg-mint/15 text-mint text-xs font-extrabold border border-mint/50 shadow-glow-mint/15 transition cursor-pointer active:scale-[0.98]';
+
+    const setActivePreset = (activeKey = '') => {
+        presetBtns.forEach(btn => {
+            btn.className = btn.dataset.reportPreset === activeKey ? PRESET_ACTIVE_CLASS : PRESET_DEFAULT_CLASS;
+        });
+    };
+
+    const formatBaht = (num, { showPlus = false } = {}) => {
+        const val = Number(num) || 0;
+        const absFormatted = Math.abs(val).toLocaleString('th-TH', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2
+        });
+        if (val < 0) return `-฿${absFormatted}`;
+        if (val > 0 && showPlus) return `+฿${absFormatted}`;
+        return `฿${absFormatted}`;
+    };
+
+    const setModalVisibility = (show) => {
+        if (show) {
+            modal.classList.remove('opacity-0', 'pointer-events-none');
+            modal.firstElementChild?.classList.remove('translate-y-8');
+        } else {
+            modal.classList.add('opacity-0', 'pointer-events-none');
+            modal.firstElementChild?.classList.add('translate-y-8');
+        }
+    };
+
+    const populateReportFilters = () => {
+        const catSet = new Set();
+        (cachedCategories || []).forEach(c => { if (c?.name) catSet.add(c.name); });
+        (allExpensesCache || []).forEach(e => { if (e?.category) catSet.add(e.category); });
+        const categories = Array.from(catSet).sort();
+
+        const cardSet = new Set();
+        (cachedCards || []).forEach(c => { if (c?.name) cardSet.add(c.name); });
+        (allExpensesCache || []).forEach(e => { if (e?.card) cardSet.add(e.card); });
+        const cards = Array.from(cardSet).sort();
+
+        if (categorySelect) {
+            categorySelect.innerHTML = '<option value="" class="bg-surface-1">ทุกหมวดหมู่</option>' +
+                categories.map(c => `<option value="${escapeHtml(c)}" class="bg-surface-1">${escapeHtml(c)}</option>`).join('');
+        }
+
+        if (cardSelect) {
+            cardSelect.innerHTML = '<option value="" class="bg-surface-1">ทุกบัตร</option>' +
+                cards.map(c => `<option value="${escapeHtml(c)}" class="bg-surface-1">${escapeHtml(c)}</option>`).join('');
+        }
+    };
+
+    const updateReportPreview = () => {
+        const startDate = startDateInput?.value || '';
+        const endDate = endDateInput?.value || '';
+        const category = categorySelect?.value || '';
+        const card = cardSelect?.value || '';
+
+        const { valid, error } = validateDateRange(startDate, endDate, { requireBoth: true });
+        if (!valid) {
+            if (dateErrorEl) {
+                dateErrorEl.innerHTML = `<i class="fa-solid fa-circle-exclamation text-coral"></i><span>${escapeHtml(error || 'ช่วงวันที่ไม่ถูกต้อง')}</span>`;
+                dateErrorEl.classList.remove('hidden');
+            }
+            if (submitBtn) submitBtn.disabled = true;
+            if (previewCountEl) previewCountEl.textContent = '0 รายการ';
+            if (previewNetEl) previewNetEl.textContent = '฿0.00';
+            if (previewPositiveEl) previewPositiveEl.textContent = '฿0.00';
+            if (previewNegativeEl) previewNegativeEl.textContent = '฿0.00';
+            return null;
+        }
+
+        if (dateErrorEl) {
+            dateErrorEl.textContent = '';
+            dateErrorEl.classList.add('hidden');
+        }
+        if (submitBtn) submitBtn.disabled = false;
+
+        const reportData = buildReportData(allExpensesCache, {
+            startDate,
+            endDate,
+            category,
+            card
+        });
+        const { summary } = reportData;
+
+        if (previewCountEl) {
+            previewCountEl.textContent = `${summary.count.toLocaleString('th-TH')} รายการ`;
+        }
+        if (previewNetEl) {
+            previewNetEl.textContent = formatBaht(summary.netTotal);
+        }
+        if (previewPositiveEl) {
+            previewPositiveEl.textContent = summary.positiveTotal > 0
+                ? formatBaht(summary.positiveTotal, { showPlus: true })
+                : '฿0.00';
+        }
+        if (previewNegativeEl) {
+            previewNegativeEl.textContent = summary.negativeTotal !== 0
+                ? formatBaht(-Math.abs(summary.negativeTotal))
+                : '฿0.00';
+        }
+
+        return reportData;
+    };
+
+    // Open Modal
+    openBtn.addEventListener('click', () => {
+        populateReportFilters();
+        if (categorySelect) categorySelect.value = '';
+        if (cardSelect) cardSelect.value = '';
+
+        const hStart = document.getElementById('historyStartDate')?.value || '';
+        const hEnd = document.getElementById('historyEndDate')?.value || '';
+        if (hStart && hEnd && validateDateRange(hStart, hEnd, { requireBoth: true }).valid) {
+            if (startDateInput) startDateInput.value = hStart;
+            if (endDateInput) endDateInput.value = hEnd;
+            setActivePreset('');
+        } else {
+            const preset = getDateRangePreset('selected_month', { selectedYear, selectedMonth });
+            if (startDateInput) startDateInput.value = preset.startDate;
+            if (endDateInput) endDateInput.value = preset.endDate;
+            setActivePreset('selected_month');
+        }
+
+        updateReportPreview();
+        setModalVisibility(true);
+    });
+
+    // Close handlers
+    closeBtn?.addEventListener('click', () => setModalVisibility(false));
+    cancelBtn?.addEventListener('click', () => setModalVisibility(false));
+    modal.addEventListener('click', (e) => {
+        if (e.target === modal) setModalVisibility(false);
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !modal.classList.contains('pointer-events-none')) {
+            setModalVisibility(false);
+        }
+    });
+
+    // Preset buttons
+    presetBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+            const presetKey = btn.dataset.reportPreset;
+            const range = getDateRangePreset(presetKey, { selectedYear, selectedMonth });
+            if (startDateInput) startDateInput.value = range.startDate;
+            if (endDateInput) endDateInput.value = range.endDate;
+            setActivePreset(presetKey);
+            updateReportPreview();
+        });
+    });
+
+    // Input change listeners
+    startDateInput?.addEventListener('change', () => {
+        setActivePreset('');
+        updateReportPreview();
+    });
+    endDateInput?.addEventListener('change', () => {
+        setActivePreset('');
+        updateReportPreview();
+    });
+    categorySelect?.addEventListener('change', updateReportPreview);
+    cardSelect?.addEventListener('change', updateReportPreview);
+
+    // Generate Report Submit
+    submitBtn?.addEventListener('click', () => {
+        const reportData = updateReportPreview();
+        if (!reportData) {
+            showToast('กรุณาระบุช่วงวันที่ให้ถูกต้อง', 'error');
+            return;
+        }
+
+        if (reportData.summary.count === 0) {
+            showToast('ไม่พบรายการในช่วงวันที่และตัวกรองที่เลือก', 'error');
+            return;
+        }
+
+        const format = modal.querySelector('input[name="reportFormat"]:checked')?.value || 'print';
+
+        try {
+            if (format === 'excel') {
+                downloadReportExcel(reportData);
+                showToast('ดาวน์โหลดไฟล์ Excel (.xlsx) เรียบร้อยแล้ว!');
+            } else if (format === 'csv') {
+                downloadReportCsv(reportData);
+                showToast('ดาวน์โหลดไฟล์ CSV เรียบร้อยแล้ว!');
+            } else {
+                openPrintableReport(reportData);
+                showToast('เปิดหน้ารายงานพร้อมพิมพ์เรียบร้อยแล้ว!');
+            }
+            setModalVisibility(false);
+        } catch (err) {
+            console.error('Error generating report:', err);
+            showToast(err?.message || 'ไม่สามารถออกรายงานได้ กรุณาลองใหม่อีกครั้ง', 'error');
         }
     });
 }
