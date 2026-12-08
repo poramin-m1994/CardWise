@@ -196,6 +196,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         // Initialize Pay Fixed Cost Modal
         initPayFixedCostModal();
+        initReconcileFixedCostModal();
 
         // Initialize Bulk Statement AI Scanner Modal
         initBulkImportModal();
@@ -1747,14 +1748,39 @@ function updateFixedCostNotifications(expenses, fixedCosts) {
                     <span class="text-slate-400">
                         ${p.targetAmount > 0 ? `เป้าหมาย: ฿${p.targetAmount.toLocaleString('th-TH')}` : 'ยอดตามจริง'}
                     </span>
-                    <button type="button" data-due-index="${idx}"
-                        class="pay-fc-quick-btn px-2.5 py-1 rounded-lg text-[10px] font-extrabold ${p.isDueToday ? 'bg-amber-400 hover:bg-amber-300 text-void' : 'bg-coral hover:bg-coral-light text-white shadow-glow-coral'} transition active:scale-95 cursor-pointer flex items-center gap-1">
-                        <i class="fa-solid fa-money-bill-wave text-[9px]"></i> ชำระเงิน
-                    </button>
+                    <div class="flex items-center gap-1.5">
+                        <button type="button" data-due-index="${idx}"
+                            class="reconcile-fc-quick-btn px-2.5 py-1 rounded-lg text-[10px] font-extrabold bg-mint/15 hover:bg-mint/25 text-mint border border-mint/40 transition active:scale-95 cursor-pointer flex items-center gap-1"
+                            title="เลือกยอดที่มีอยู่แล้วในเดือนนี้มากระทบยอด">
+                            <i class="fa-solid fa-check-double text-[9px]"></i> จ่ายแล้ว
+                        </button>
+                        <button type="button" data-due-index="${idx}"
+                            class="pay-fc-quick-btn px-2.5 py-1 rounded-lg text-[10px] font-extrabold ${p.isDueToday ? 'bg-amber-400 hover:bg-amber-300 text-void' : 'bg-coral hover:bg-coral-light text-white shadow-glow-coral'} transition active:scale-95 cursor-pointer flex items-center gap-1">
+                            <i class="fa-solid fa-money-bill-wave text-[9px]"></i> ชำระเงิน
+                        </button>
+                    </div>
                 </div>
             </div>
         `;
     }).join('');
+
+    listElem.querySelectorAll('.reconcile-fc-quick-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const idx = parseInt(btn.dataset.dueIndex, 10);
+            const entry = dueItems[idx];
+            if (entry && typeof window.openReconcileFixedCostModal === 'function') {
+                window.openReconcileFixedCostModal(
+                    entry.item.id || '',
+                    entry.item.name || '',
+                    entry.item.card || '',
+                    entry.dueDay,
+                    entry.targetAmount || 0,
+                    entry.remainingAmount || 0
+                );
+            }
+        });
+    });
 
     listElem.querySelectorAll('.pay-fc-quick-btn').forEach(btn => {
         btn.addEventListener('click', (e) => {
@@ -1938,6 +1964,285 @@ function initPayFixedCostModal() {
         } finally {
             confirmBtn.disabled = false;
             confirmBtn.innerHTML = '<i class="fa-solid fa-check"></i> <span>ยืนยันบันทึกการชำระเงิน</span>';
+        }
+    });
+}
+
+/**
+ * Initialize Reconcile Fixed Cost Modal (Mark as Paid by matching existing monthly transactions)
+ */
+function initReconcileFixedCostModal() {
+    const modal = document.getElementById('reconcileFixedCostModal');
+    const closeBtn = document.getElementById('closeReconcileFcModal');
+    const confirmBtn = document.getElementById('confirmReconcileFcBtn');
+    const titleElem = document.getElementById('reconcileFcModalTitle');
+    const infoBox = document.getElementById('reconcileFcInfoBox');
+    const listElem = document.getElementById('reconcileFcTxList');
+    const summaryElem = document.getElementById('reconcileFcSummary');
+    const searchInput = document.getElementById('reconcileFcSearchInput');
+    const filterFcBtn = document.getElementById('reconcileFilterFcBtn');
+    const filterAllBtn = document.getElementById('reconcileFilterAllBtn');
+
+    if (!modal || !closeBtn || !confirmBtn || !listElem) return;
+
+    let currentFcContext = null;
+    let activeFilter = 'fixed_cost'; // 'fixed_cost' | 'all'
+    let selectedTxIds = new Set();
+
+    const thaiMonths = [
+        'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
+        'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'
+    ];
+
+    const toggleModal = (show) => {
+        if (show) {
+            modal.classList.remove('opacity-0', 'pointer-events-none');
+            modal.firstElementChild?.classList.remove('translate-y-8');
+        } else {
+            modal.classList.add('opacity-0', 'pointer-events-none');
+            modal.firstElementChild?.classList.add('translate-y-8');
+        }
+    };
+
+    const setFilterTabUI = (filter) => {
+        activeFilter = filter;
+        if (filterFcBtn && filterAllBtn) {
+            const activeClass = 'reconcile-filter-tab flex-1 sm:flex-none px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer bg-mint text-void';
+            const inactiveClass = 'reconcile-filter-tab flex-1 sm:flex-none px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer text-slate-400 hover:text-white';
+            filterFcBtn.className = filter === 'fixed_cost' ? activeClass : inactiveClass;
+            filterAllBtn.className = filter === 'all' ? activeClass : inactiveClass;
+        }
+    };
+
+    const getMonthlyCandidates = () => {
+        const today = new Date();
+        const currentM = today.getMonth() + 1;
+        const currentY = today.getFullYear();
+        const fcCard = (currentFcContext?.card || '').trim().toLowerCase();
+
+        const monthly = (allExpensesCache || []).filter(exp => {
+            if (!exp || !exp.id) return false;
+            const d = parseSheetDate(exp.date);
+            return d && d.getFullYear() === currentY && (d.getMonth() + 1) === currentM;
+        });
+
+        // Sort: Fixed Cost category first, then matching card, then newest date
+        monthly.sort((a, b) => {
+            const aIsFc = (a.category || '').trim().toLowerCase() === 'fixed cost' ? 1 : 0;
+            const bIsFc = (b.category || '').trim().toLowerCase() === 'fixed cost' ? 1 : 0;
+            if (aIsFc !== bIsFc) return bIsFc - aIsFc;
+
+            const aCardMatch = fcCard && (a.card || '').trim().toLowerCase() === fcCard ? 1 : 0;
+            const bCardMatch = fcCard && (b.card || '').trim().toLowerCase() === fcCard ? 1 : 0;
+            if (aCardMatch !== bCardMatch) return bCardMatch - aCardMatch;
+
+            const da = parseSheetDate(a.date)?.getTime() || 0;
+            const db = parseSheetDate(b.date)?.getTime() || 0;
+            return db - da;
+        });
+
+        return monthly;
+    };
+
+    const updateSelectionSummary = () => {
+        const selectedItems = (allExpensesCache || []).filter(exp => exp.id && selectedTxIds.has(exp.id));
+        const totalAmt = selectedItems.reduce((sum, item) => sum + Math.abs(parseFloat(item.amount) || 0), 0);
+        const count = selectedItems.length;
+
+        if (summaryElem) {
+            summaryElem.innerHTML = count > 0
+                ? `<span class="text-mint font-bold"><i class="fa-solid fa-circle-check mr-1"></i>เลือกแล้ว ${count} รายการ</span>
+                   <span class="text-white font-extrabold tabular-numbers text-sm">฿${totalAmt.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>`
+                : `<span class="text-slate-400">กรุณาเลือกรายการที่ต้องการนำมากระทบยอด</span>
+                   <span class="text-slate-500 font-extrabold tabular-numbers">฿0.00</span>`;
+        }
+        confirmBtn.disabled = count === 0;
+    };
+
+    const renderCandidateList = () => {
+        const allMonthly = getMonthlyCandidates();
+        const query = (searchInput?.value || '').trim().toLowerCase();
+        const fcCard = (currentFcContext?.card || '').trim().toLowerCase();
+
+        const filtered = allMonthly.filter(exp => {
+            if (activeFilter === 'fixed_cost') {
+                const cat = (exp.category || '').trim().toLowerCase();
+                if (cat !== 'fixed cost') return false;
+            }
+            if (query) {
+                const hay = `${exp.date || ''} ${exp.card || ''} ${exp.category || ''} ${exp.note || ''} ${exp.amount || ''}`.toLowerCase();
+                if (!hay.includes(query)) return false;
+            }
+            return true;
+        });
+
+        if (filtered.length === 0) {
+            listElem.innerHTML = `
+                <div class="flex flex-col items-center justify-center py-8 text-center text-slate-400">
+                    <i class="fa-regular fa-folder-open text-2xl mb-2 opacity-40"></i>
+                    <p class="text-xs font-bold text-slate-300 mb-1">ไม่พบรายการ${activeFilter === 'fixed_cost' ? 'ในหมวด Fixed Cost ' : ''}ของเดือนนี้</p>
+                    ${activeFilter === 'fixed_cost'
+                        ? `<button type="button" id="switchToAllReconcileBtn" class="mt-2 px-3 py-1.5 rounded-xl bg-surface-2 hover:bg-surface-3 text-mint text-[11px] font-bold border border-mint/30 cursor-pointer transition">ดูทุกรายการในเดือนนี้ (${allMonthly.length})</button>`
+                        : `<span class="text-[11px] text-slate-500">หากยังไม่ได้บันทึกยอด สามารถใช้ปุ่ม "ชำระเงิน" เพื่อสร้างรายการใหม่ได้</span>`}
+                </div>
+            `;
+            const switchBtn = document.getElementById('switchToAllReconcileBtn');
+            if (switchBtn) {
+                switchBtn.addEventListener('click', () => {
+                    setFilterTabUI('all');
+                    renderCandidateList();
+                });
+            }
+            updateSelectionSummary();
+            return;
+        }
+
+        listElem.innerHTML = filtered.map(exp => {
+            const isChecked = selectedTxIds.has(exp.id);
+            const amt = Math.abs(parseFloat(exp.amount) || 0);
+            const isFcCat = (exp.category || '').trim().toLowerCase() === 'fixed cost';
+            const isCardMatch = fcCard && (exp.card || '').trim().toLowerCase() === fcCard;
+            const alreadyLinked = Boolean(exp.fixedCostId || (exp.note && exp.note.includes('[Fixed Cost:')));
+
+            return `
+                <label class="reconcile-tx-row flex items-start gap-3 p-3 rounded-2xl border transition cursor-pointer select-none ${
+                    isChecked
+                        ? 'bg-mint/10 border-mint/60 shadow-[0_0_10px_rgba(52,211,153,0.12)]'
+                        : 'bg-surface-0/70 border-slate-border/60 hover:border-slate-500/70'
+                }">
+                    <input type="checkbox" class="reconcile-tx-checkbox mt-1 w-4 h-4 accent-emerald-400 rounded cursor-pointer flex-shrink-0"
+                        value="${escapeHtml(exp.id)}" ${isChecked ? 'checked' : ''}>
+                    <div class="min-w-0 flex-1">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-extrabold text-white truncate">${escapeHtml(exp.note || exp.category || 'ไม่ระบุรายละเอียด')}</span>
+                            <span class="text-xs font-extrabold text-mint tabular-numbers flex-shrink-0">฿${amt.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                        </div>
+                        <div class="flex items-center flex-wrap gap-1.5 mt-1 text-[10px] text-slate-400">
+                            <span><i class="fa-regular fa-calendar mr-0.5 text-slate-500"></i> ${escapeHtml(exp.date || '-')}</span>
+                            <span>•</span>
+                            <span class="${isCardMatch ? 'text-mint font-bold' : 'text-slate-300'}"><i class="fa-regular fa-credit-card mr-0.5"></i> ${escapeHtml(exp.card || '-')}</span>
+                            <span class="px-1.5 py-0.2 rounded ${isFcCat ? 'bg-mint/15 text-mint border border-mint/30 font-bold' : 'bg-surface-2 text-slate-300 border border-slate-border/50'}">${escapeHtml(exp.category || '-')}</span>
+                            ${alreadyLinked ? `<span class="px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-bold">ผูกไว้แล้ว</span>` : ''}
+                        </div>
+                    </div>
+                </label>
+            `;
+        }).join('');
+
+        listElem.querySelectorAll('.reconcile-tx-checkbox').forEach(cb => {
+            cb.addEventListener('change', () => {
+                const txId = cb.value;
+                if (cb.checked) {
+                    selectedTxIds.add(txId);
+                } else {
+                    selectedTxIds.delete(txId);
+                }
+                renderCandidateList();
+            });
+        });
+
+        updateSelectionSummary();
+    };
+
+    closeBtn.addEventListener('click', () => toggleModal(false));
+    modal.addEventListener('click', (e) => {
+        if (e.target === modal) toggleModal(false);
+    });
+
+    filterFcBtn?.addEventListener('click', () => {
+        setFilterTabUI('fixed_cost');
+        renderCandidateList();
+    });
+    filterAllBtn?.addEventListener('click', () => {
+        setFilterTabUI('all');
+        renderCandidateList();
+    });
+    searchInput?.addEventListener('input', () => {
+        renderCandidateList();
+    });
+
+    window.openReconcileFixedCostModal = (id, name, card, dueDay, targetAmount, remainingAmount) => {
+        currentFcContext = { id, name, card, dueDay, targetAmount, remainingAmount };
+        selectedTxIds = new Set();
+
+        const idElem = document.getElementById('reconcileFcItemId');
+        const nameElem = document.getElementById('reconcileFcItemName');
+        if (idElem) idElem.value = id || '';
+        if (nameElem) nameElem.value = name || '';
+        if (searchInput) searchInput.value = '';
+
+        const today = new Date();
+        const monthLabel = `${thaiMonths[today.getMonth()]} ${today.getFullYear() + 543}`;
+
+        if (titleElem) titleElem.textContent = `กระทบยอด: ${name}`;
+        if (infoBox) {
+            infoBox.innerHTML = `
+                <div class="flex items-center justify-between">
+                    <span class="text-slate-400">รอบเดือนที่กระทบยอด:</span>
+                    <span class="text-mint font-bold">${monthLabel}</span>
+                </div>
+                <div class="flex items-center justify-between">
+                    <span class="text-slate-400">บัตรที่ผูก / ครบกำหนด:</span>
+                    <span class="text-white font-bold">${escapeHtml(card || '-')} • ทุกวันที่ ${dueDay}</span>
+                </div>
+                ${targetAmount > 0 ? `
+                    <div class="flex items-center justify-between pt-1 border-t border-surface-3/50 text-[11px]">
+                        <span class="text-slate-400">ยอดคงเหลือที่ต้องผ่อน:</span>
+                        <span class="text-coral font-bold tabular-numbers">฿${parseFloat(remainingAmount).toLocaleString('th-TH', { minimumFractionDigits: 2 })}</span>
+                    </div>
+                ` : ''}
+            `;
+        }
+
+        // Auto-select 'fixed_cost' tab if there are Fixed Cost category items this month, else 'all'
+        const monthly = getMonthlyCandidates();
+        const hasFcCat = monthly.some(exp => (exp.category || '').trim().toLowerCase() === 'fixed cost');
+        setFilterTabUI(hasFcCat ? 'fixed_cost' : 'all');
+        renderCandidateList();
+
+        // Hide notification dropdown when opening modal
+        document.getElementById('notificationDropdown')?.classList.add('hidden');
+        toggleModal(true);
+    };
+
+    confirmBtn.addEventListener('click', async () => {
+        const itemId = document.getElementById('reconcileFcItemId')?.value || '';
+        const itemName = document.getElementById('reconcileFcItemName')?.value || '';
+        const idsToLink = Array.from(selectedTxIds);
+
+        if (idsToLink.length === 0) {
+            showToast('กรุณาเลือกรายการอย่างน้อย 1 รายการ', 'error');
+            return;
+        }
+
+        const tag = `[Fixed Cost: ${itemName}]`;
+        confirmBtn.disabled = true;
+        confirmBtn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> กำลังกระทบยอด...';
+
+        try {
+            for (const txId of idsToLink) {
+                const existing = (allExpensesCache || []).find(exp => exp.id === txId);
+                if (!existing) continue;
+                const oldNote = (existing.note || '').trim();
+                const finalNote = oldNote.includes(tag)
+                    ? oldNote
+                    : (oldNote ? `${oldNote} ${tag}` : tag);
+
+                await updateTransaction(txId, {
+                    fixedCostId: itemId,
+                    note: finalNote
+                });
+            }
+
+            showToast(`กระทบยอด "${itemName}" สำเร็จ (${idsToLink.length} รายการ)!`);
+            toggleModal(false);
+            await reloadTransactionsAndRefresh();
+        } catch (err) {
+            console.error('Error reconciling fixed cost:', err);
+            showToast(err?.message || 'เกิดข้อผิดพลาดในการกระทบยอด', 'error');
+        } finally {
+            confirmBtn.disabled = false;
+            confirmBtn.innerHTML = '<i class="fa-solid fa-check-double"></i> <span>ยืนยันกระทบยอด (จ่ายแล้ว)</span>';
         }
     });
 }

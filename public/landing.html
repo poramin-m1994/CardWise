@@ -755,6 +755,80 @@
     </div>
   </div>
 
+  <!-- Reconcile Fixed Cost Modal (Mark as Paid by Matching Existing Transactions) -->
+  <div id="reconcileFixedCostModal"
+    class="fixed inset-0 bg-void/80 backdrop-blur-md flex items-end sm:items-center justify-center z-[1050] opacity-0 pointer-events-none transition-opacity duration-300 p-0 sm:p-4">
+
+    <!-- Modal Card -->
+    <div class="bg-surface-1 border border-slate-border w-full max-w-[540px] rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 transform translate-y-8 transition-transform duration-300 shadow-2xl relative max-h-[90vh] flex flex-col">
+
+      <!-- Top Handle (Mobile Sheet) -->
+      <div class="sm:hidden w-12 h-1.5 bg-slate-600/50 rounded-full mx-auto mb-3 flex-shrink-0"></div>
+
+      <!-- Header -->
+      <div class="flex justify-between items-center mb-4 flex-shrink-0">
+        <div>
+          <span class="text-[10px] font-extrabold uppercase tracking-widest text-mint luminous-pill px-2.5 py-0.5 rounded-full inline-block mb-1">
+            <i class="fa-solid fa-check-double text-[9px] mr-1"></i>Reconcile Fixed Cost
+          </span>
+          <h2 id="reconcileFcModalTitle" class="text-lg sm:text-xl font-extrabold text-white tracking-tight">กระทบยอด Fixed Cost</h2>
+        </div>
+        <button id="closeReconcileFcModal" type="button"
+          class="w-9 h-9 rounded-xl bg-surface-2 hover:bg-surface-3 text-slate-400 hover:text-white transition flex items-center justify-center border border-slate-border cursor-pointer focus:outline-none">
+          <i class="fa-solid fa-xmark text-sm"></i>
+        </button>
+      </div>
+
+      <!-- Meta Info Box -->
+      <div id="reconcileFcInfoBox" class="bg-surface-0/70 p-3 rounded-2xl border border-slate-border/70 mb-3.5 flex flex-col gap-1 text-xs flex-shrink-0">
+        <span class="text-slate-400">กำลังโหลดข้อมูล...</span>
+      </div>
+
+      <!-- Filter Tabs & Search -->
+      <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 mb-3 flex-shrink-0">
+        <div class="flex items-center gap-1 bg-surface-0 p-1 rounded-xl border border-slate-border/70">
+          <button type="button" id="reconcileFilterFcBtn" data-filter="fixed_cost"
+            class="reconcile-filter-tab flex-1 sm:flex-none px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer bg-mint text-void">
+            หมวด Fixed Cost
+          </button>
+          <button type="button" id="reconcileFilterAllBtn" data-filter="all"
+            class="reconcile-filter-tab flex-1 sm:flex-none px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer text-slate-400 hover:text-white">
+            ทุกรายการในเดือนนี้
+          </button>
+        </div>
+        <div class="flex-1 bg-surface-0 rounded-xl flex items-center px-3 py-1.5 border border-slate-border focus-within:border-mint transition">
+          <i class="fa-solid fa-magnifying-glass text-slate-500 text-xs mr-2"></i>
+          <input type="text" id="reconcileFcSearchInput"
+            class="bg-transparent border-none text-white text-xs w-full outline-none p-0 focus:ring-0 placeholder-slate-500"
+            placeholder="ค้นหาบันทึก, บัตร, ยอดเงิน...">
+        </div>
+      </div>
+
+      <!-- Transaction List -->
+      <div id="reconcileFcTxList" class="flex-1 overflow-y-auto space-y-2 pr-1 min-h-[180px] max-h-[42vh] custom-scrollbar">
+        <div class="text-center py-8 text-slate-400 text-xs">กำลังโหลดรายการ...</div>
+      </div>
+
+      <!-- Selection Summary & CTA -->
+      <div class="mt-4 pt-3 border-t border-slate-border/70 flex flex-col gap-3 flex-shrink-0">
+        <div id="reconcileFcSummary" class="flex items-center justify-between text-xs px-1">
+          <span class="text-slate-400">กรุณาเลือกรายการที่ต้องการนำมากระทบยอด</span>
+          <span class="text-white font-extrabold tabular-numbers">฿0.00</span>
+        </div>
+
+        <input type="hidden" id="reconcileFcItemId" value="">
+        <input type="hidden" id="reconcileFcItemName" value="">
+
+        <button id="confirmReconcileFcBtn" type="button" disabled
+          class="w-full bg-gradient-to-r from-mint to-mint-hover hover:from-mint-light hover:to-mint disabled:opacity-40 disabled:cursor-not-allowed text-void font-extrabold text-sm py-3.5 rounded-2xl transition-all duration-200 shadow-glow-mint active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2">
+          <i class="fa-solid fa-check-double"></i>
+          <span>ยืนยันกระทบยอด (จ่ายแล้ว)</span>
+        </button>
+      </div>
+
+    </div>
+  </div>
+
   
   <!-- Bulk Import Modal (AI Statement Scanner) -->
   <!-- Bulk Import Modal (AI Statement Scanner - Mobile-First Redesign) -->
