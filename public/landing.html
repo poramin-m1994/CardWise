@@ -217,7 +217,7 @@
             </div>
           </div>
 
-          <button onclick="logout()" class="px-3.5 py-2 rounded-xl bg-surface-2 hover:bg-red-500/15 text-slate-300 hover:text-red-400 text-xs font-bold transition flex items-center gap-1.5 border border-slate-border focus:outline-none">
+          <button id="logoutBtn" type="button" class="px-3.5 py-2 rounded-xl bg-surface-2 hover:bg-red-500/15 text-slate-300 hover:text-red-400 text-xs font-bold transition flex items-center gap-1.5 border border-slate-border focus:outline-none cursor-pointer">
             <i class="fa-solid fa-arrow-right-from-bracket text-xs"></i>
             <span class="hidden sm:inline">ออกจากระบบ</span>
           </button>
@@ -256,7 +256,7 @@
             <span class="w-1.5 h-1.5 rounded-full bg-mint indicator-pulse" id="syncStatusDot"></span>
             Monthly Ledger
           </span>
-          <button id="syncDashboardBtn" type="button" class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold text-slate-400 hover:text-white bg-surface-2 hover:bg-surface-3 transition border border-slate-border/60 cursor-pointer" title="กดเพื่อดึงข้อมูลสดจาก Google Sheets ทันที">
+          <button id="syncDashboardBtn" type="button" class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold text-slate-400 hover:text-white bg-surface-2 hover:bg-surface-3 transition border border-slate-border/60 cursor-pointer" title="กดเพื่อซิงค์ข้อมูลล่าสุดจาก Firestore ทันที">
             <i class="fa-solid fa-rotate text-[9px] text-mint transition-transform" id="syncIcon"></i>
             <span id="syncStatusText">กำลังโหลด...</span>
           </button>
@@ -518,10 +518,11 @@
 
           <!-- Table Header (Desktop/Tablet) -->
           <div class="hidden sm:grid grid-cols-12 gap-2 text-[10px] font-extrabold text-slate-400 uppercase tracking-widest pb-2 border-b border-surface-3/80 px-2 flex-shrink-0">
-            <div class="col-span-3">วันที่ / เวลา</div>
-            <div class="col-span-3">หมวดหมู่</div>
-            <div class="col-span-4">บันทึกช่วยจำ</div>
+            <div class="col-span-3">วันที่ / บัตร</div>
+            <div class="col-span-2">หมวดหมู่</div>
+            <div class="col-span-3">บันทึกช่วยจำ</div>
             <div class="col-span-2 text-right">จำนวนเงิน</div>
+            <div class="col-span-2 text-right">จัดการ</div>
           </div>
 
           <!-- Transaction Rows Container -->
@@ -589,14 +590,17 @@
       <!-- Header -->
       <div class="flex justify-between items-center mb-6">
         <div>
-          <h2 class="text-xl font-extrabold text-white tracking-tight">บันทึกรายการใหม่</h2>
-          <p class="text-xs text-slate-400 font-medium">ระบุยอดเงิน บัตร และหมวดหมู่</p>
+          <h2 id="expenseModalTitle" class="text-xl font-extrabold text-white tracking-tight">บันทึกรายการใหม่</h2>
+          <p id="expenseModalSubtitle" class="text-xs text-slate-400 font-medium">ระบุยอดเงิน บัตร และหมวดหมู่</p>
         </div>
         <button id="closeModal" type="button"
           class="w-9 h-9 rounded-xl bg-surface-2 hover:bg-surface-3 text-slate-400 hover:text-white transition flex items-center justify-center border border-slate-border cursor-pointer focus:outline-none">
           <i class="fa-solid fa-xmark text-sm"></i>
         </button>
       </div>
+
+      <!-- Hidden Edit Transaction ID -->
+      <input type="hidden" id="editTransactionId" value="" />
 
       <!-- Amount Input (Large Highlight) -->
       <!-- Bulk Scan Quick Switch Button -->
@@ -976,7 +980,7 @@
   <script src="https://cdn.jsdelivr.net/npm/dayjs@1/plugin/customParseFormat.js"></script>
   <script>dayjs.extend(window.dayjs_plugin_customParseFormat);</script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <script type="module" src="js/landing.js?v=1.3.0"></script>
+  <script type="module" src="js/landing.js?v=2.0.0"></script>
 
 </body>
 

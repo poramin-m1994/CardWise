@@ -1,18 +1,41 @@
 import { getStoredGeminiKey, setStoredGeminiKey, scanImagesWithGemini } from './gemini-scanner.js';
 import { applyTheme, toggleDarkMode } from './theme.js';
-import { checkLogin, logout } from './auth.js';
-import { fetchSheet, fetchExpenses, fetchFixedCosts, postExpense, getLastSyncTime } from './sheets.js';
+import { requireAuth, logout } from './auth.js';
+import {
+    getTransactions,
+    createTransaction,
+    updateTransaction,
+    deleteTransaction,
+    createTransactionsBatch,
+    getCards,
+    getCategories,
+    getFixedCosts,
+    getLastSyncTime
+} from './firestore-service.js';
+import { beToIsoDate, isoToBeDate, TransactionDTO } from './dto/index.js';
 
 let allFixedCostsCache = [];
 let cachedCards = [];
 let cachedCategories = [];
 let bulkScannedItems = [];
 
-document.getElementById('themeLabel')?.addEventListener('click', toggleDarkMode);
-document.querySelector('button[onclick="logout()"]')?.addEventListener('click', logout);
+const CATEGORY_PILL_DEFAULT_CLASS = "px-3.5 py-2 bg-surface-0 border border-slate-border text-slate-300 rounded-xl text-xs font-semibold cursor-pointer hover:bg-surface-2 hover:border-mint/40 transition-all flex items-center gap-2 category-pill";
+const CATEGORY_PILL_SELECTED_CLASS = "px-3.5 py-2 bg-mint text-void font-extrabold rounded-xl text-xs cursor-pointer shadow-glow-mint flex items-center gap-2 category-pill selected";
 
-// เช็ค session และโหลดธีม
-checkLogin();
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+document.getElementById('themeLabel')?.addEventListener('click', toggleDarkMode);
+document.getElementById('logoutBtn')?.addEventListener('click', logout);
+window.logout = logout;
+
+// โหลดธีมทันที
 applyTheme();
 
 function updateSyncStatus(isSyncing = false) {
@@ -59,6 +82,47 @@ function populateCards(cards) {
     }
 }
 
+function selectCategoryPill(categoryName = '') {
+    const categoryContainer = document.getElementById('categoryContainer');
+    if (!categoryContainer) return;
+
+    // Remove any previously added temporary category pill
+    categoryContainer.querySelectorAll('[data-temp-category="true"]').forEach(el => el.remove());
+
+    const pills = Array.from(categoryContainer.querySelectorAll('.category-pill'));
+    pills.forEach(p => {
+        p.className = CATEGORY_PILL_DEFAULT_CLASS;
+    });
+
+    const targetName = String(categoryName || '').trim();
+    if (!targetName) {
+        if (pills[0]) {
+            pills[0].className = CATEGORY_PILL_SELECTED_CLASS;
+        }
+        return;
+    }
+
+    const matched = pills.find(p => p.dataset.value === targetName);
+    if (matched) {
+        matched.className = CATEGORY_PILL_SELECTED_CLASS;
+        return;
+    }
+
+    // Preserve unknown/legacy category when editing a transaction
+    const tempPill = document.createElement('div');
+    tempPill.textContent = targetName;
+    tempPill.dataset.value = targetName;
+    tempPill.dataset.tempCategory = 'true';
+    tempPill.className = CATEGORY_PILL_SELECTED_CLASS;
+    tempPill.addEventListener('click', () => {
+        categoryContainer.querySelectorAll('.category-pill').forEach(p => {
+            p.className = CATEGORY_PILL_DEFAULT_CLASS;
+        });
+        tempPill.className = CATEGORY_PILL_SELECTED_CLASS;
+    });
+    categoryContainer.appendChild(tempPill);
+}
+
 function populateCategories(categories) {
     cachedCategories = categories || [];
     const categoryContainer = document.getElementById('categoryContainer');
@@ -68,18 +132,13 @@ function populateCategories(categories) {
             const pill = document.createElement('div');
             pill.textContent = cat.name;
             pill.dataset.value = cat.name;
-            
-            const defaultClass = "px-3.5 py-2 bg-surface-0 border border-slate-border text-slate-300 rounded-xl text-xs font-semibold cursor-pointer hover:bg-surface-2 hover:border-mint/40 transition-all flex items-center gap-2 category-pill";
-            const selectedClass = "px-3.5 py-2 bg-mint text-void font-extrabold rounded-xl text-xs cursor-pointer shadow-glow-mint flex items-center gap-2 category-pill selected";
-            
-            pill.className = index === 0 ? selectedClass : defaultClass;
+            pill.className = index === 0 ? CATEGORY_PILL_SELECTED_CLASS : CATEGORY_PILL_DEFAULT_CLASS;
 
             pill.addEventListener('click', () => {
-                document.querySelectorAll('.category-pill').forEach(p => {
-                    p.className = defaultClass;
-                    p.classList.remove('selected');
+                categoryContainer.querySelectorAll('.category-pill').forEach(p => {
+                    p.className = CATEGORY_PILL_DEFAULT_CLASS;
                 });
-                pill.className = selectedClass;
+                pill.className = CATEGORY_PILL_SELECTED_CLASS;
             });
 
             categoryContainer.appendChild(pill);
@@ -87,58 +146,52 @@ function populateCategories(categories) {
     }
 }
 
+async function reloadTransactionsAndRefresh() {
+    const freshExpenses = await getTransactions();
+    allExpensesCache = freshExpenses;
+    updateSyncStatus(false);
+
+    const currentMonthVal = document.getElementById('globalMonthSelect')?.value;
+    if (currentMonthVal) {
+        refreshDashboard(freshExpenses, currentMonthVal);
+    } else {
+        updateDashboardTotals(freshExpenses);
+        renderTransactionHistory(freshExpenses);
+        updateCategorySpending(freshExpenses);
+        updateMonthlyInsights(freshExpenses);
+        updateFixedCostNotifications(freshExpenses, allFixedCostsCache);
+    }
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
+    const user = await requireAuth();
+    if (!user) return;
+
     updateSyncStatus(true);
     try {
-        // 1. Fetch Cards & Categories with SWR (Instant render from cache + background revalidate)
-        const cards = await fetchSheet("Cards", {
-            onFreshData: (freshCards) => {
-                populateCards(freshCards);
-            }
-        });
+        // Fetch Cards, Categories, Fixed Costs, and Transactions from Firestore in parallel
+        const [cards, categories, fixedCosts, expenses] = await Promise.all([
+            getCards(),
+            getCategories(),
+            getFixedCosts(),
+            getTransactions()
+        ]);
+
         populateCards(cards);
-
-        const categories = await fetchSheet("Categories", {
-            onFreshData: (freshCats) => {
-                populateCategories(freshCats);
-            }
-        });
         populateCategories(categories);
-
-        // 2. Fetch Fixed Costs with SWR
-        const fixedCosts = await fetchFixedCosts({
-            onFreshData: (freshFc) => {
-                allFixedCostsCache = freshFc;
-                const currentMonthVal = document.getElementById('globalMonthSelect')?.value;
-                if (currentMonthVal) {
-                    refreshDashboard(allExpensesCache, currentMonthVal);
-                }
-            }
-        });
         allFixedCostsCache = fixedCosts;
-
-        // 3. Fetch Expenses with SWR (Instant render from cache + background revalidate)
-        const expenses = await fetchExpenses({
-            onFreshData: (freshExpenses) => {
-                allExpensesCache = freshExpenses;
-                const currentMonthVal = document.getElementById('globalMonthSelect')?.value;
-                if (currentMonthVal) {
-                    refreshDashboard(freshExpenses, currentMonthVal);
-                }
-                updateSyncStatus(false);
-            }
-        });
+        allExpensesCache = expenses;
 
         // Setup Global Month/Year Filter (Renders initial dashboard immediately)
         initGlobalFilter(expenses);
-        
+
         // Setup Filter Bar (for search/category/card)
         initFilterBar();
 
         // Setup Transaction Pagination
         initTransactionPagination();
 
-        // Initialize Modal Logic
+        // Initialize Modal Logic (Create + Edit)
         initTransactionModal();
 
         // Initialize Pay Fixed Cost Modal
@@ -157,18 +210,21 @@ document.addEventListener('DOMContentLoaded', async () => {
         document.getElementById('syncDashboardBtn')?.addEventListener('click', async () => {
             updateSyncStatus(true);
             try {
-                const fresh = await fetchExpenses({ forceRefresh: true });
-                allExpensesCache = fresh;
-                await fetchFixedCosts({ 
-                    forceRefresh: true, 
-                    onFreshData: (fc) => { allFixedCostsCache = fc; } 
-                });
+                const [freshExpenses, freshFixedCosts, freshCards, freshCategories] = await Promise.all([
+                    getTransactions(),
+                    getFixedCosts(),
+                    getCards(),
+                    getCategories()
+                ]);
+                allExpensesCache = freshExpenses;
+                allFixedCostsCache = freshFixedCosts;
+                populateCards(freshCards);
+                populateCategories(freshCategories);
+
                 const currentMonthVal = document.getElementById('globalMonthSelect')?.value;
                 if (currentMonthVal) {
-                    refreshDashboard(fresh, currentMonthVal);
+                    refreshDashboard(freshExpenses, currentMonthVal);
                 }
-                await fetchSheet("Cards", { forceRefresh: true, onFreshData: populateCards });
-                await fetchSheet("Categories", { forceRefresh: true, onFreshData: populateCategories });
                 showToast("ซิงค์ข้อมูลล่าสุดเรียบร้อย!");
             } catch (err) {
                 console.error("Force sync failed:", err);
@@ -180,6 +236,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     } catch (err) {
         console.error("Error loading dashboard data:", err);
+        showToast("เกิดข้อผิดพลาดในการโหลดข้อมูลจาก Firestore", "error");
     } finally {
         updateSyncStatus(false);
     }
@@ -263,12 +320,19 @@ function initGlobalFilter(expenses) {
         yearDisplay.textContent = `${viewingYear + 543}`;
         monthGrid.innerHTML = '';
 
+        const currentAvailableKeys = new Set();
+        allExpensesCache.forEach(item => {
+            const d = parseSheetDate(item.date);
+            if (!d) return;
+            currentAvailableKeys.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+        });
+
         for (let m = 1; m <= 12; m++) {
             const btn = document.createElement('button');
             btn.type = 'button';
             const isSelected = (viewingYear === selectedYear && m === selectedMonth);
             const monthKey = `${viewingYear}-${String(m).padStart(2, '0')}`;
-            const hasData = availableMonthKeys.has(monthKey);
+            const hasData = currentAvailableKeys.has(monthKey);
 
             btn.className = isSelected
                 ? 'py-2 px-1 rounded-xl text-xs font-extrabold bg-mint text-slate-900 shadow-md transition cursor-pointer'
@@ -434,6 +498,8 @@ function updateFilterDropdowns(expenses) {
 }
 
 let selectedCategory = '';
+let openCreateTransactionModal = () => {};
+let openEditTransactionModal = () => {};
 
 function initTransactionModal() {
     const modal = document.getElementById('expenseModal');
@@ -441,6 +507,13 @@ function initTransactionModal() {
     const closeBtn = document.getElementById('closeModal');
     const recordBtn = document.getElementById('recordExpense');
     const dateInput = document.getElementById('modalDate');
+    const amountInput = document.getElementById('modalAmount');
+    const cardSelect = document.getElementById('cardSelect');
+    const noteInput = document.getElementById('modalNote');
+    const editIdInput = document.getElementById('editTransactionId');
+    const modalTitle = document.getElementById('expenseModalTitle');
+    const modalSubtitle = document.getElementById('expenseModalSubtitle');
+    const bulkSwitchBtn = document.getElementById('openBulkImportFromModal');
 
     if (!modal || !fab || !closeBtn || !recordBtn) return;
 
@@ -449,33 +522,105 @@ function initTransactionModal() {
         dateInput.value = dayjs().format('YYYY-MM-DD');
     }
 
-    const toggleModal = () => {
-        if (modal.classList.contains('opacity-0')) {
+    const setModalVisibility = (show) => {
+        if (show) {
             modal.classList.remove('opacity-0', 'pointer-events-none');
-            modal.firstElementChild.classList.remove('translate-y-5');
+            modal.firstElementChild?.classList.remove('translate-y-8');
         } else {
             modal.classList.add('opacity-0', 'pointer-events-none');
-            modal.firstElementChild.classList.add('translate-y-5');
+            modal.firstElementChild?.classList.add('translate-y-8');
         }
     };
 
-    fab.addEventListener('click', toggleModal);
-    closeBtn.addEventListener('click', toggleModal);
-    modal.addEventListener('click', (e) => { if (e.target === modal) toggleModal(); });
+    const setCardSelectValue = (cardName) => {
+        if (!cardSelect) return;
+        // Remove any temporary card option added for editing a legacy card
+        cardSelect.querySelectorAll('option[data-temp-card="true"]').forEach(opt => opt.remove());
 
-    // Handle record button click
+        const target = String(cardName || '').trim();
+        if (!target) {
+            cardSelect.value = '';
+            return;
+        }
+
+        const exists = Array.from(cardSelect.options).some(opt => opt.value === target);
+        if (!exists) {
+            const tempOpt = document.createElement('option');
+            tempOpt.value = target;
+            tempOpt.textContent = target;
+            tempOpt.dataset.tempCard = 'true';
+            cardSelect.appendChild(tempOpt);
+        }
+        cardSelect.value = target;
+    };
+
+    openCreateTransactionModal = () => {
+        if (editIdInput) editIdInput.value = '';
+        if (modalTitle) modalTitle.textContent = 'บันทึกรายการใหม่';
+        if (modalSubtitle) modalSubtitle.textContent = 'ระบุยอดเงิน บัตร และหมวดหมู่';
+        if (bulkSwitchBtn) bulkSwitchBtn.classList.remove('hidden');
+        recordBtn.innerHTML = '<i class="fa-solid fa-check"></i> <span>บันทึกรายจ่าย</span>';
+
+        if (amountInput) amountInput.value = '';
+        if (noteInput) noteInput.value = '';
+        if (dateInput) dateInput.value = dayjs().format('YYYY-MM-DD');
+        setCardSelectValue(cachedCards[0]?.name || '');
+        selectCategoryPill('');
+
+        setModalVisibility(true);
+    };
+
+    openEditTransactionModal = (tx) => {
+        if (!tx || !tx.id) {
+            showToast("ไม่พบรหัสรายการสำหรับแก้ไข", "error");
+            return;
+        }
+
+        if (editIdInput) editIdInput.value = tx.id;
+        if (modalTitle) modalTitle.textContent = 'แก้ไขรายการ';
+        if (modalSubtitle) modalSubtitle.textContent = 'ปรับปรุงรายละเอียดรายการใช้จ่าย';
+        if (bulkSwitchBtn) bulkSwitchBtn.classList.add('hidden');
+        recordBtn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> <span>บันทึกการแก้ไข</span>';
+
+        if (dateInput) {
+            dateInput.value = beToIsoDate(tx.date) || tx.dateIso || dayjs().format('YYYY-MM-DD');
+        }
+        if (amountInput) {
+            amountInput.value = tx.amount !== undefined && tx.amount !== null ? String(tx.amount) : '';
+        }
+        setCardSelectValue(tx.card || '');
+        selectCategoryPill(tx.category || '');
+        if (noteInput) {
+            noteInput.value = tx.note || '';
+        }
+
+        setModalVisibility(true);
+    };
+
+    fab.addEventListener('click', openCreateTransactionModal);
+    closeBtn.addEventListener('click', () => setModalVisibility(false));
+    modal.addEventListener('click', (e) => { if (e.target === modal) setModalVisibility(false); });
+
+    // Handle record / update button click
     recordBtn.addEventListener('click', async () => {
-        const amount = document.getElementById('modalAmount').value;
-        const dateVal = document.getElementById('modalDate').value;
-        const card = document.getElementById('cardSelect').value;
-        const note = document.getElementById('modalNote').value;
+        const editId = editIdInput?.value?.trim() || '';
+        const isEditing = Boolean(editId);
+        const amountRaw = amountInput?.value?.trim() ?? '';
+        const amount = parseFloat(amountRaw);
+        const dateVal = dateInput?.value || '';
+        const card = cardSelect?.value || '';
+        const note = noteInput?.value?.trim() || '';
 
         // Get selected category from pills
-        const activePill = document.querySelector('.category-pill.selected');
+        const activePill = document.querySelector('#categoryContainer .category-pill.selected');
         const category = activePill ? activePill.dataset.value : '';
 
-        if (!amount || isNaN(amount)) {
+        if (amountRaw === '' || isNaN(amount)) {
             showToast("กรุณาระบุจำนวนเงินให้ถูกต้อง", "error");
+            return;
+        }
+        if (!dateVal) {
+            showToast("กรุณาระบุวันที่ทำรายการ", "error");
             return;
         }
         if (!card) {
@@ -483,50 +628,51 @@ function initTransactionModal() {
             return;
         }
 
+        const formattedDate = isoToBeDate(dateVal);
+        if (!formattedDate) {
+            showToast("รูปแบบวันที่ไม่ถูกต้อง", "error");
+            return;
+        }
+
         recordBtn.disabled = true;
-        recordBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i> กำลังบันทึก...';
+        recordBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-2"></i> ${isEditing ? 'กำลังบันทึกการแก้ไข...' : 'กำลังบันทึก...'}`;
 
         try {
-            // Format date for backend (DD/MM/YYYY แบบ พ.ศ.)
-            const d = dayjs(dateVal);
-            const formattedDate = `${String(d.date()).padStart(2, '0')}/${String(d.month() + 1).padStart(2, '0')}/${d.year() + 543}`;
-
-            const data = {
+            const payload = {
                 date: formattedDate,
-                amount: amount,
-                card: card,
-                category: category,
-                note: note
+                amount,
+                card,
+                category,
+                note
             };
 
-            await postExpense(data);
-            
-            showToast("บันทึกข้อมูลเรียบร้อยแล้ว!");
-            toggleModal();
-            
-            // Reset fields
-            document.getElementById('modalAmount').value = '';
-            document.getElementById('modalNote').value = '';
-            
-            // Refresh Dashboard
-            const freshExpenses = await fetchExpenses();
-            allExpensesCache = freshExpenses;
-            const currentMonthVal = document.getElementById('globalMonthSelect')?.value;
-            if (currentMonthVal) {
-                refreshDashboard(freshExpenses, currentMonthVal);
+            if (isEditing) {
+                await updateTransaction(editId, payload);
+                showToast("แก้ไขรายการเรียบร้อยแล้ว!");
             } else {
-                updateDashboardTotals(freshExpenses);
-                renderTransactionHistory(freshExpenses);
-                updateCategorySpending(freshExpenses);
-                updateMonthlyInsights(freshExpenses);
+                await createTransaction(payload);
+                showToast("บันทึกข้อมูลเรียบร้อยแล้ว!");
             }
 
+            setModalVisibility(false);
+
+            // Reset fields
+            if (editIdInput) editIdInput.value = '';
+            if (amountInput) amountInput.value = '';
+            if (noteInput) noteInput.value = '';
+
+            // Refresh Dashboard
+            await reloadTransactionsAndRefresh();
+
         } catch (err) {
-            console.error("Error posting expense:", err);
-            showToast("เกิดข้อผิดพลาดในการบันทึก", "error");
+            console.error(isEditing ? "Error updating transaction:" : "Error creating transaction:", err);
+            showToast(err?.message || "เกิดข้อผิดพลาดในการบันทึก", "error");
         } finally {
             recordBtn.disabled = false;
-            recordBtn.innerHTML = 'บันทึกรายจ่าย';
+            const stillEditing = Boolean(editIdInput?.value?.trim());
+            recordBtn.innerHTML = stillEditing
+                ? '<i class="fa-solid fa-floppy-disk"></i> <span>บันทึกการแก้ไข</span>'
+                : '<i class="fa-solid fa-check"></i> <span>บันทึกรายจ่าย</span>';
         }
     });
 }
@@ -1111,6 +1257,38 @@ function renderTransactionList(expensesToRender) {
     renderCurrentTransactionPage();
 }
 
+async function handleDeleteTransaction(item, triggerBtn) {
+    if (!item || !item.id) {
+        showToast("ไม่พบรหัสรายการสำหรับลบ", "error");
+        return;
+    }
+
+    const amountNum = parseFloat(item.amount) || 0;
+    const amountFormatted = amountNum.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const desc = item.note ? `${item.category || 'ทั่วไป'} (${item.note})` : (item.category || 'ทั่วไป');
+    const confirmed = confirm(`ยืนยันการลบรายการ "${desc}"\nวันที่ ${item.date || '-'} จำนวน ฿${amountFormatted} ใช่หรือไม่?`);
+    if (!confirmed) return;
+
+    const originalHtml = triggerBtn ? triggerBtn.innerHTML : '';
+    if (triggerBtn) {
+        triggerBtn.disabled = true;
+        triggerBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin text-[10px]"></i>';
+    }
+
+    try {
+        await deleteTransaction(item.id);
+        showToast("ลบรายการเรียบร้อยแล้ว!");
+        await reloadTransactionsAndRefresh();
+    } catch (err) {
+        console.error("Error deleting transaction:", err);
+        showToast(err?.message || "ไม่สามารถลบรายการได้", "error");
+        if (triggerBtn) {
+            triggerBtn.disabled = false;
+            triggerBtn.innerHTML = originalHtml;
+        }
+    }
+}
+
 function renderCurrentTransactionPage() {
     const transactionList = document.getElementById('transactionList');
     const paginationInfo = document.getElementById('paginationInfo');
@@ -1154,38 +1332,66 @@ function renderCurrentTransactionPage() {
 
     pageItems.forEach(item => {
         const date = parseSheetDate(item.date);
-        const dateStr = date ? date.toLocaleDateString('th-TH', { day: '2-digit', month: 'short', year: 'numeric' }) : item.date;
-        const timeStr = date ? date.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '';
+        const dateStr = date ? date.toLocaleDateString('th-TH', { day: '2-digit', month: 'short', year: 'numeric' }) : (item.date || '-');
         const amount = parseFloat(item.amount) || 0;
         const isIncome = amount > 0;
         const icon = getIconForCategory(item.category);
+        const safeCategory = escapeHtml(item.category || 'ทั่วไป');
+        const safeNote = escapeHtml(item.note || '-');
+        const safeCard = escapeHtml(item.card || '');
+        const safeDateStr = escapeHtml(dateStr);
 
         const row = document.createElement('div');
-        row.className = "flex items-center justify-between py-2 sm:py-2.5 px-2 sm:px-2.5 sm:grid sm:grid-cols-12 sm:gap-2.5 hover:bg-surface-2/60 rounded-xl transition-colors cursor-pointer group border-b border-surface-3/30 sm:border-b-0";
+        row.dataset.id = item.id || '';
+        row.className = "flex items-center justify-between gap-2 py-2 sm:py-2.5 px-2 sm:px-2.5 sm:grid sm:grid-cols-12 sm:gap-2 hover:bg-surface-2/60 rounded-xl transition-colors group border-b border-surface-3/30 sm:border-b-0";
         row.innerHTML = `
             <div class="flex items-center gap-2.5 sm:col-span-3 min-w-0">
                 <div class="w-8 h-8 rounded-lg bg-surface-2 group-hover:bg-surface-3 flex-shrink-0 flex items-center justify-center ${isIncome ? 'text-mint bg-mint/10' : 'text-slate-400'} text-xs transition-colors border border-slate-border/50">
                     <i class="fa-solid ${icon}"></i>
                 </div>
                 <div class="flex flex-col min-w-0">
-                    <span class="text-xs font-bold text-white truncate sm:hidden">${item.category || 'ทั่วไป'}</span>
-                    <span class="text-xs font-bold text-white mb-0.5 hidden sm:block">${dateStr}</span>
-                    <span class="text-[10px] text-slate-400 font-medium tracking-wide">${timeStr ? (dateStr + ' • ' + timeStr) : dateStr}</span>
+                    <span class="text-xs font-bold text-white truncate sm:hidden">${safeCategory}</span>
+                    <span class="text-xs font-bold text-white mb-0.5 hidden sm:block truncate">${safeDateStr}</span>
+                    <span class="text-[10px] text-slate-400 font-medium tracking-wide truncate">${safeCard ? (safeDateStr + ' • ' + safeCard) : safeDateStr}</span>
                 </div>
             </div>
+            <div class="hidden sm:flex sm:col-span-2 items-center min-w-0">
+                <span class="text-xs font-semibold text-slate-200 truncate" title="${safeCategory}">${safeCategory}</span>
+            </div>
             <div class="hidden sm:flex sm:col-span-3 items-center min-w-0">
-                <span class="text-xs font-semibold text-slate-200 truncate">${item.category || 'ทั่วไป'}</span>
+                <span class="text-xs font-medium text-slate-400 truncate" title="${safeNote}">${safeNote}</span>
             </div>
-            <div class="hidden sm:flex sm:col-span-4 items-center min-w-0">
-                <span class="text-xs font-medium text-slate-400 truncate">${item.note || '-'}</span>
-            </div>
-            <div class="flex flex-col items-end sm:col-span-2 sm:text-right flex-shrink-0">
-                <span class="text-xs sm:text-sm font-extrabold ${isIncome ? 'text-mint' : 'text-white'} tabular-numbers">
-                    ${isIncome ? '+' : ''}${amount.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </span>
-                ${item.note ? `<span class="text-[10px] text-slate-400 truncate max-w-[130px] sm:hidden text-right">${item.note}</span>` : ''}
+            <div class="flex items-center gap-2 sm:contents flex-shrink-0">
+                <div class="flex flex-col items-end sm:col-span-2 sm:text-right flex-shrink-0">
+                    <span class="text-xs sm:text-sm font-extrabold ${isIncome ? 'text-mint' : 'text-white'} tabular-numbers">
+                        ${isIncome ? '+' : ''}${amount.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                    ${item.note ? `<span class="text-[10px] text-slate-400 truncate max-w-[110px] sm:hidden text-right">${safeNote}</span>` : ''}
+                </div>
+                <div class="flex items-center justify-end gap-1 sm:col-span-2 flex-shrink-0">
+                    <button type="button" class="tx-edit-btn w-7 h-7 rounded-lg bg-surface-2 hover:bg-mint/20 text-slate-400 hover:text-mint transition flex items-center justify-center border border-slate-border/50 cursor-pointer active:scale-95" title="แก้ไขรายการ" aria-label="แก้ไขรายการ">
+                        <i class="fa-solid fa-pen text-[10px]"></i>
+                    </button>
+                    <button type="button" class="tx-delete-btn w-7 h-7 rounded-lg bg-surface-2 hover:bg-red-500/20 text-slate-400 hover:text-red-400 transition flex items-center justify-center border border-slate-border/50 cursor-pointer active:scale-95" title="ลบรายการ" aria-label="ลบรายการ">
+                        <i class="fa-solid fa-trash-can text-[10px]"></i>
+                    </button>
+                </div>
             </div>
         `;
+
+        const editBtn = row.querySelector('.tx-edit-btn');
+        const deleteBtn = row.querySelector('.tx-delete-btn');
+
+        editBtn?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            openEditTransactionModal(item);
+        });
+
+        deleteBtn?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            handleDeleteTransaction(item, deleteBtn);
+        });
+
         transactionList.appendChild(row);
     });
 
@@ -1291,7 +1497,7 @@ function parseSheetDate(dateStr) {
 
 async function updateDashboardTotals(expenses, refMonth, refYear) {
     try {
-        if (!expenses) expenses = await fetchExpenses();
+        if (!expenses) expenses = await getTransactions();
         
         const today = new Date();
         const currentM = refMonth || today.getMonth() + 1;
@@ -1409,7 +1615,8 @@ function updateFixedCostNotifications(expenses, fixedCosts) {
         if (Array.isArray(expenses)) {
             expenses.forEach(exp => {
                 const noteStr = (exp.note || '').toString();
-                if (noteStr.includes(tag)) {
+                const isFixedCostMatch = (item.id && exp.fixedCostId && exp.fixedCostId === item.id) || noteStr.includes(tag);
+                if (isFixedCostMatch) {
                     const amt = Math.abs(parseFloat(exp.amount) || 0);
                     totalCumulativePaid += amt;
 
@@ -1492,8 +1699,11 @@ function updateFixedCostNotifications(expenses, fixedCosts) {
         return b.daysOverdue - a.daysOverdue;
     });
 
-    listElem.innerHTML = dueItems.map(p => {
+    listElem.innerHTML = dueItems.map((p, idx) => {
         const item = p.item;
+        const safeName = escapeHtml(item.name);
+        const safeType = escapeHtml(item.type || 'ทั่วไป');
+        const safeCard = escapeHtml(item.card || 'ไม่ระบุบัตร');
         return `
             <div class="p-2.5 sm:p-3 rounded-2xl border transition-all duration-200 flex flex-col gap-2 ${
                 p.isDueToday 
@@ -1504,14 +1714,14 @@ function updateFixedCostNotifications(expenses, fixedCosts) {
                 <div class="flex items-start justify-between gap-2">
                     <div class="min-w-0 flex-1">
                         <div class="flex items-center gap-1.5 flex-wrap">
-                            <span class="text-xs font-extrabold text-white truncate">${item.name}</span>
+                            <span class="text-xs font-extrabold text-white truncate">${safeName}</span>
                             <span class="text-[9px] font-bold px-1.5 py-0.2 rounded bg-surface-2 text-slate-300 border border-slate-border/50">
-                                ${item.type || 'ทั่วไป'}
+                                ${safeType}
                             </span>
                         </div>
                         <div class="flex items-center gap-1.5 text-[10px] text-slate-400 mt-1">
                             <span class="text-slate-300 font-medium flex items-center gap-1">
-                                <i class="fa-regular fa-credit-card text-[9px] text-mint"></i> ${item.card || 'ไม่ระบุบัตร'}
+                                <i class="fa-regular fa-credit-card text-[9px] text-mint"></i> ${safeCard}
                             </span>
                             <span>•</span>
                             <span>ครบวันที่ ${p.dueDay}</span>
@@ -1537,14 +1747,32 @@ function updateFixedCostNotifications(expenses, fixedCosts) {
                     <span class="text-slate-400">
                         ${p.targetAmount > 0 ? `เป้าหมาย: ฿${p.targetAmount.toLocaleString('th-TH')}` : 'ยอดตามจริง'}
                     </span>
-                    <button type="button" onclick="window.openPayFixedCostModal('${item.id || ''}', '${item.name}', '${item.card || ''}', ${p.dueDay}, ${p.targetAmount || 0}, ${p.remainingAmount || 0})"
-                        class="px-2.5 py-1 rounded-lg text-[10px] font-extrabold ${p.isDueToday ? 'bg-amber-400 hover:bg-amber-300 text-void' : 'bg-coral hover:bg-coral-light text-white shadow-glow-coral'} transition active:scale-95 cursor-pointer flex items-center gap-1">
+                    <button type="button" data-due-index="${idx}"
+                        class="pay-fc-quick-btn px-2.5 py-1 rounded-lg text-[10px] font-extrabold ${p.isDueToday ? 'bg-amber-400 hover:bg-amber-300 text-void' : 'bg-coral hover:bg-coral-light text-white shadow-glow-coral'} transition active:scale-95 cursor-pointer flex items-center gap-1">
                         <i class="fa-solid fa-money-bill-wave text-[9px]"></i> ชำระเงิน
                     </button>
                 </div>
             </div>
         `;
     }).join('');
+
+    listElem.querySelectorAll('.pay-fc-quick-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const idx = parseInt(btn.dataset.dueIndex, 10);
+            const entry = dueItems[idx];
+            if (entry && typeof window.openPayFixedCostModal === 'function') {
+                window.openPayFixedCostModal(
+                    entry.item.id || '',
+                    entry.item.name || '',
+                    entry.item.card || '',
+                    entry.dueDay,
+                    entry.targetAmount || 0,
+                    entry.remainingAmount || 0
+                );
+            }
+        });
+    });
 }
 
 /**
@@ -1658,7 +1886,8 @@ function initPayFixedCostModal() {
         const dateVal = dateInput.value;
         const cardVal = cardSelect.value;
         const noteVal = noteInput.value.trim();
-        const itemName = document.getElementById('payFcItemName').value;
+        const itemId = document.getElementById('payFcItemId')?.value?.trim() || null;
+        const itemName = document.getElementById('payFcItemName')?.value || '';
 
         if (!amount || isNaN(amount) || amount <= 0) {
             showToast("กรุณาระบุจำนวนเงินที่ถูกต้อง", "error");
@@ -1669,17 +1898,20 @@ function initPayFixedCostModal() {
             return;
         }
 
+        const formattedDate = isoToBeDate(dateVal);
+        if (!formattedDate) {
+            showToast("รูปแบบวันที่ไม่ถูกต้อง", "error");
+            return;
+        }
+
         confirmBtn.disabled = true;
         confirmBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1.5"></i> กำลังบันทึก...';
 
         try {
-            const d = dayjs(dateVal);
-            const formattedDate = `${String(d.date()).padStart(2, '0')}/${String(d.month() + 1).padStart(2, '0')}/${d.year() + 543}`;
-
             // Ensure note has [Fixed Cost: Name] tag
             let finalNote = noteVal;
             const requiredTag = `[Fixed Cost: ${itemName}]`;
-            if (!finalNote.includes(requiredTag)) {
+            if (itemName && !finalNote.includes(requiredTag)) {
                 finalNote = `${requiredTag} ${finalNote}`.trim();
             }
 
@@ -1688,31 +1920,21 @@ function initPayFixedCostModal() {
                 amount: amount,
                 card: cardVal,
                 category: 'Fixed Cost',
-                note: finalNote
+                note: finalNote,
+                fixedCostId: itemId
             };
 
-            await postExpense(data);
+            await createTransaction(data);
 
             showToast("บันทึกการชำระ Fixed Cost เรียบร้อยแล้ว!");
             toggleModal(false);
 
             // Refresh Dashboard
-            const freshExpenses = await fetchExpenses();
-            allExpensesCache = freshExpenses;
-            const currentMonthVal = document.getElementById('globalMonthSelect')?.value;
-            if (currentMonthVal) {
-                refreshDashboard(freshExpenses, currentMonthVal);
-            } else {
-                updateDashboardTotals(freshExpenses);
-                renderTransactionHistory(freshExpenses);
-                updateCategorySpending(freshExpenses);
-                updateMonthlyInsights(freshExpenses);
-                updateFixedCostNotifications(freshExpenses, allFixedCostsCache);
-            }
+            await reloadTransactionsAndRefresh();
 
         } catch (err) {
             console.error("Error posting fixed cost payment:", err);
-            showToast("เกิดข้อผิดพลาดในการบันทึก", "error");
+            showToast(err?.message || "เกิดข้อผิดพลาดในการบันทึก", "error");
         } finally {
             confirmBtn.disabled = false;
             confirmBtn.innerHTML = '<i class="fa-solid fa-check"></i> <span>ยืนยันบันทึกการชำระเงิน</span>';
@@ -2275,15 +2497,17 @@ function initBulkImportModal() {
         if (fileInput) fileInput.value = '';
     });
 
-    // Save Selected Items
+    // Save Selected Items (Single Firestore Batch Write)
     saveSubmitBtn?.addEventListener('click', async () => {
         const itemsToSave = bulkScannedItems.filter(i => i.selected);
         if (itemsToSave.length === 0) return;
 
         // Validation
+        const dtos = [];
         for (let idx = 0; idx < itemsToSave.length; idx++) {
             const item = itemsToSave[idx];
-            if (!item.amount || isNaN(item.amount)) {
+            const parsedAmount = parseFloat(item.amount);
+            if (item.amount === '' || item.amount === null || item.amount === undefined || isNaN(parsedAmount)) {
                 showToast(`รายการที่ ${idx + 1} (${item.note || 'ไม่ระบุชื่อ'}) ยอดเงินไม่ถูกต้อง`, 'error');
                 return;
             }
@@ -2291,58 +2515,51 @@ function initBulkImportModal() {
                 showToast(`กรุณาระบุบัตรให้ครบทุกรายการที่เลือก`, 'error');
                 return;
             }
+            const dto = new TransactionDTO({
+                date: item.date,
+                amount: parsedAmount,
+                card: item.card,
+                category: item.category,
+                note: item.note
+            });
+            const { valid, errors } = dto.validate();
+            if (!valid) {
+                showToast(`รายการที่ ${idx + 1}: ${errors[0]}`, 'error');
+                return;
+            }
+            dtos.push(dto);
         }
 
         // Lock UI & show saving progress
         saveSubmitBtn.disabled = true;
         if (savingProgress) savingProgress.classList.remove('hidden');
-        let successCount = 0;
-
-        for (let idx = 0; idx < itemsToSave.length; idx++) {
-            const item = itemsToSave[idx];
-            if (savingText) {
-                savingText.textContent = `กำลังบันทึก ${idx + 1} จาก ${itemsToSave.length} (${item.note.slice(0, 15)}...)... `;
-            }
-
-            try {
-                const data = {
-                    date: item.date,
-                    amount: item.amount,
-                    card: item.card,
-                    category: item.category,
-                    note: item.note
-                };
-
-                await postExpense(data);
-                successCount++;
-            } catch (err) {
-                console.error(`Failed to save item ${idx + 1}:`, err);
-            }
+        if (savingText) {
+            savingText.textContent = `กำลังบันทึก ${dtos.length} รายการลง Firestore...`;
         }
 
-        if (savingProgress) savingProgress.classList.add('hidden');
+        try {
+            const created = await createTransactionsBatch(dtos);
 
-        if (successCount > 0) {
-            showToast(`บันทึก ${successCount} รายการเรียบร้อยแล้ว!`);
+            if (savingProgress) savingProgress.classList.add('hidden');
+            showToast(`บันทึก ${created.length} รายการเรียบร้อยแล้ว!`);
             toggleModal(false);
 
             // Clear state
             bulkScannedItems = [];
             selectedFiles = [];
             if (fileInput) fileInput.value = '';
+            if (previewContainer) previewContainer.classList.add('hidden');
+            if (reviewSection) reviewSection.classList.add('hidden');
             if (dropZone) dropZone.classList.remove('hidden');
             if (setupSection) setupSection.classList.remove('hidden');
             if (toggleSetupBtn) toggleSetupBtn.classList.add('hidden');
 
             // Refresh Dashboard
-            const freshExpenses = await fetchExpenses({ forceRefresh: true });
-            allExpensesCache = freshExpenses;
-            const currentMonthVal = document.getElementById('globalMonthSelect')?.value;
-            if (currentMonthVal) {
-                refreshDashboard(freshExpenses, currentMonthVal);
-            }
-        } else {
-            showToast('เกิดข้อผิดพลาดในการบันทึกข้อมูล กรุณาลองใหม่อีกครั้ง', 'error');
+            await reloadTransactionsAndRefresh();
+        } catch (err) {
+            console.error('Failed to batch save bulk items:', err);
+            if (savingProgress) savingProgress.classList.add('hidden');
+            showToast(err?.message || 'เกิดข้อผิดพลาดในการบันทึกข้อมูล กรุณาลองใหม่อีกครั้ง', 'error');
             saveSubmitBtn.disabled = false;
         }
     });

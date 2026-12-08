@@ -13,6 +13,20 @@ const DEFAULT_CONFIG = {
       default_mode: 'dark'
     }
   },
+  firebase: {
+    apiKey: '',
+    authDomain: 'cardwise-d7be7.firebaseapp.com',
+    projectId: 'cardwise-d7be7',
+    storageBucket: 'cardwise-d7be7.firebasestorage.app',
+    messagingSenderId: '',
+    appId: '',
+    collections: {
+      transactions: 'transactions',
+      cards: 'cards',
+      categories: 'categories',
+      fixed_costs: 'fixedCosts'
+    }
+  },
   google_sheets: {
     script_url: '',
     sheets: {
@@ -171,6 +185,54 @@ export async function getGoogleSheetUrl() {
     console.warn('[Config] google_sheets.script_url is not set in config.yaml');
   }
   return url;
+}
+
+/**
+ * Helper to get Firebase Web SDK configuration
+ * @returns {Promise<{apiKey: string, authDomain: string, projectId: string, storageBucket: string, messagingSenderId: string, appId: string}>}
+ */
+export async function getFirebaseConfig() {
+  const config = await loadConfig();
+  const fb = config.firebase || DEFAULT_CONFIG.firebase;
+  return {
+    apiKey: (fb.apiKey || '').trim(),
+    authDomain: (fb.authDomain || '').trim(),
+    projectId: (fb.projectId || '').trim(),
+    storageBucket: (fb.storageBucket || '').trim(),
+    messagingSenderId: (fb.messagingSenderId || '').trim(),
+    appId: (fb.appId || '').trim()
+  };
+}
+
+/**
+ * Helper to get Firestore collection name by logical key
+ * @param {'transactions'|'cards'|'categories'|'fixed_costs'} key
+ * @returns {Promise<string>}
+ */
+export async function getCollectionName(key) {
+  const config = await loadConfig();
+  return (
+    config.firebase?.collections?.[key] ||
+    DEFAULT_CONFIG.firebase.collections[key] ||
+    key
+  );
+}
+
+/**
+ * Check whether required Firebase Web SDK credentials are configured.
+ * Accepts an optional firebase config object; otherwise reads from loaded config synchronously.
+ * Call `await loadConfig()` before invoking without arguments to ensure config.yaml is loaded.
+ * @param {Object} [firebaseConfig]
+ * @returns {boolean}
+ */
+export function isFirebaseConfigured(firebaseConfig = null) {
+  const fb = firebaseConfig || getConfigSync('firebase', DEFAULT_CONFIG.firebase);
+  if (!fb || typeof fb !== 'object') return false;
+  return Boolean(
+    String(fb.apiKey || '').trim() &&
+    String(fb.projectId || '').trim() &&
+    String(fb.appId || '').trim()
+  );
 }
 
 // Preload configuration in background

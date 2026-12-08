@@ -160,7 +160,7 @@
             <i class="fa-regular fa-bell text-xs"></i>
           </button>
 
-          <button onclick="logout()" class="px-3.5 py-2 rounded-xl bg-surface-2 hover:bg-red-500/15 text-slate-300 hover:text-red-400 text-xs font-bold transition flex items-center gap-1.5 border border-slate-border focus:outline-none">
+          <button id="logoutBtn" type="button" class="px-3.5 py-2 rounded-xl bg-surface-2 hover:bg-red-500/15 text-slate-300 hover:text-red-400 text-xs font-bold transition flex items-center gap-1.5 border border-slate-border focus:outline-none cursor-pointer">
             <i class="fa-solid fa-arrow-right-from-bracket text-xs"></i>
             <span class="hidden sm:inline">ออกจากระบบ</span>
           </button>
@@ -206,7 +206,7 @@
             <i class="fa-solid fa-repeat text-[10px]"></i>
             Recurring Liabilities
           </span>
-          <button id="syncFixedCostBtn" type="button" class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold text-slate-400 hover:text-white bg-surface-2 hover:bg-surface-3 transition border border-slate-border/60 cursor-pointer" title="รีเฟรชข้อมูลสดจาก Google Sheets">
+          <button id="syncFixedCostBtn" type="button" class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold text-slate-400 hover:text-white bg-surface-2 hover:bg-surface-3 transition border border-slate-border/60 cursor-pointer" title="รีเฟรชข้อมูลล่าสุดจาก Firestore">
             <i class="fa-solid fa-rotate text-[9px] text-mint transition-transform" id="syncIcon"></i>
             <span>รีเฟรช</span>
           </button>
@@ -428,6 +428,136 @@
 
   </main>
 
+  <!-- Edit Fixed Cost Modal -->
+  <div id="editFixedCostModal"
+    class="fixed inset-0 bg-void/80 backdrop-blur-md z-[1500] hidden items-center justify-center p-4"
+    role="dialog" aria-modal="true" aria-labelledby="editFixedCostModalTitle">
+    <div class="glass-card w-full max-w-lg rounded-3xl border border-slate-border shadow-popover overflow-hidden max-h-[90vh] flex flex-col">
+      <!-- Modal Header -->
+      <div class="flex items-center justify-between gap-3 px-6 py-4 border-b border-surface-3">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-mint/10 text-mint flex items-center justify-center text-sm border border-mint/20">
+            <i class="fa-solid fa-pen-to-square"></i>
+          </div>
+          <div>
+            <h2 id="editFixedCostModalTitle" class="text-base font-extrabold text-white">แก้ไขรายการ Fixed Cost</h2>
+            <p class="text-[11px] text-slate-400 font-medium">อัปเดตรายละเอียดค่าใช้จ่ายคงที่หรือยอดผ่อนชำระ</p>
+          </div>
+        </div>
+        <button id="closeEditModalBtn" type="button"
+          class="w-8 h-8 rounded-xl bg-surface-2 hover:bg-surface-3 text-slate-400 hover:text-white flex items-center justify-center transition border border-slate-border cursor-pointer"
+          aria-label="ปิดหน้าต่างแก้ไข">
+          <i class="fa-solid fa-xmark text-sm"></i>
+        </button>
+      </div>
+
+      <!-- Modal Form Body -->
+      <form id="editFixedCostForm" class="p-6 flex flex-col gap-4 overflow-y-auto">
+        <input type="hidden" id="editFcId" />
+
+        <!-- Name -->
+        <div>
+          <label for="editFcName" class="block text-xs font-bold text-slate-300 mb-1.5">
+            ชื่อรายการ Fixed Cost <span class="text-coral">*</span>
+          </label>
+          <div class="bg-surface-0 rounded-xl px-3.5 py-2.5 border border-slate-border focus-within:border-mint transition flex items-center gap-2">
+            <i class="fa-solid fa-tag text-slate-400 text-xs"></i>
+            <input type="text" id="editFcName" required placeholder="เช่น ค่าเน็ตบ้าน, ผ่อน iPhone 16"
+              class="bg-transparent border-none text-white text-xs font-semibold w-full outline-none p-0 placeholder-slate-500">
+          </div>
+        </div>
+
+        <!-- Card Selection -->
+        <div>
+          <label for="editFcCard" class="block text-xs font-bold text-slate-300 mb-1.5">
+            ผูกกับบัตรเครดิต / บัญชี <span class="text-coral">*</span>
+          </label>
+          <div class="bg-surface-0 rounded-xl px-3.5 py-2.5 border border-slate-border focus-within:border-mint transition flex items-center gap-2 relative">
+            <i class="fa-solid fa-credit-card text-slate-400 text-xs"></i>
+            <select id="editFcCard" required class="bg-transparent border-none text-white text-xs font-semibold w-full outline-none p-0 appearance-none pr-6 cursor-pointer">
+              <option value="" class="bg-surface-1">เลือกบัตรที่ต้องการผูก</option>
+            </select>
+            <i class="fa-solid fa-chevron-down text-slate-400 absolute right-3.5 pointer-events-none text-[9px]"></i>
+          </div>
+        </div>
+
+        <!-- Type Selection -->
+        <div>
+          <label class="block text-xs font-bold text-slate-300 mb-1.5">
+            ประเภท Fixed Cost <span class="text-coral">*</span>
+          </label>
+          <div class="grid grid-cols-2 gap-2">
+            <label class="flex items-center gap-2 p-2.5 rounded-xl border border-slate-border bg-surface-0 cursor-pointer hover:border-mint/50 transition has-[:checked]:border-mint has-[:checked]:bg-mint/10">
+              <input type="radio" name="editFcType" value="ทั่วไป" class="accent-mint">
+              <div class="flex flex-col">
+                <span class="text-xs font-bold text-white">ทั่วไป</span>
+                <span class="text-[10px] text-slate-400">ค่าน้ำ, ค่าเน็ต, ฟิตเนส</span>
+              </div>
+            </label>
+            <label class="flex items-center gap-2 p-2.5 rounded-xl border border-slate-border bg-surface-0 cursor-pointer hover:border-indigo-400/50 transition has-[:checked]:border-indigo-400 has-[:checked]:bg-indigo-500/10">
+              <input type="radio" name="editFcType" value="ผ่อนบัตร" class="accent-indigo-400">
+              <div class="flex flex-col">
+                <span class="text-xs font-bold text-white">ผ่อนบัตร</span>
+                <span class="text-[10px] text-slate-400">ผ่อนของ 0%, 10 เดือน</span>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <!-- Due Day -->
+        <div>
+          <label for="editFcDueDay" class="block text-xs font-bold text-slate-300 mb-1.5">
+            ต้องจ่ายทุกวันที่ (1 - 31) <span class="text-coral">*</span>
+          </label>
+          <div class="bg-surface-0 rounded-xl px-3.5 py-2.5 border border-slate-border focus-within:border-mint transition flex items-center gap-2">
+            <i class="fa-regular fa-calendar text-slate-400 text-xs"></i>
+            <input type="number" id="editFcDueDay" required min="1" max="31" placeholder="ระบุวันที่ 1 - 31"
+              class="bg-transparent border-none text-white text-xs font-semibold w-full outline-none p-0 tabular-numbers placeholder-slate-500">
+          </div>
+        </div>
+
+        <!-- Target Amount -->
+        <div>
+          <label for="editFcTargetAmount" class="block text-xs font-bold text-slate-300 mb-1.5 flex items-center justify-between">
+            <span>ยอดรวมเป้าหมาย (บาท)</span>
+            <span class="text-[10px] text-slate-400 font-normal">กรณีผ่อนชำระ</span>
+          </label>
+          <div class="bg-surface-0 rounded-xl px-3.5 py-2.5 border border-slate-border focus-within:border-mint transition flex items-center gap-2">
+            <span class="text-mint font-bold text-sm">฿</span>
+            <input type="number" id="editFcTargetAmount" step="0.01" min="0" placeholder="เว้นว่างหากไม่มีเป้าหมาย"
+              class="bg-transparent border-none text-white text-xs font-semibold w-full outline-none p-0 tabular-numbers placeholder-slate-500">
+          </div>
+        </div>
+
+        <!-- End Date -->
+        <div>
+          <label for="editFcEndDate" class="block text-xs font-bold text-slate-300 mb-1.5 flex items-center justify-between">
+            <span>วันที่สิ้นสุดสัญญา (ถ้ามี)</span>
+            <span class="text-[10px] text-slate-400 font-normal">ไม่บังคับ</span>
+          </label>
+          <div class="bg-surface-0 rounded-xl px-3.5 py-2.5 border border-slate-border focus-within:border-mint transition flex items-center gap-2">
+            <i class="fa-regular fa-calendar-xmark text-slate-400 text-xs"></i>
+            <input type="date" id="editFcEndDate"
+              class="bg-transparent border-none text-white text-xs font-semibold w-full outline-none p-0 cursor-pointer">
+          </div>
+        </div>
+
+        <!-- Modal Footer Actions -->
+        <div class="flex items-center justify-end gap-2.5 pt-2 border-t border-surface-3">
+          <button id="cancelEditModalBtn" type="button"
+            class="px-4 py-2.5 rounded-xl bg-surface-2 hover:bg-surface-3 text-slate-300 hover:text-white text-xs font-bold transition border border-slate-border cursor-pointer">
+            ยกเลิก
+          </button>
+          <button id="saveEditFcBtn" type="submit"
+            class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-mint to-mint-hover hover:from-mint-light hover:to-mint text-void text-xs font-extrabold transition shadow-glow-mint active:scale-[0.98] cursor-pointer flex items-center gap-1.5">
+            <i class="fa-solid fa-check"></i>
+            <span>บันทึกการแก้ไข</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Toast Notification Pill -->
   <div id="toast"
     class="fixed top-6 left-1/2 -translate-x-1/2 bg-surface-1/90 backdrop-blur-xl border border-slate-border text-white px-5 py-3 rounded-2xl shadow-popover transition-all duration-300 flex items-center gap-3 z-[2500] opacity-0 -translate-y-10 border-l-4 border-l-mint pointer-events-none">
@@ -438,7 +568,7 @@
   <!-- JavaScript Libraries -->
   <script src="https://cdn.jsdelivr.net/npm/js-yaml@4.1.0/dist/js-yaml.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/dayjs@1/dayjs.min.js"></script>
-  <script type="module" src="js/fixed-cost.js?v=1.0.2"></script>
+  <script type="module" src="js/fixed-cost.js?v=2.0.0"></script>
 
 </body>
 

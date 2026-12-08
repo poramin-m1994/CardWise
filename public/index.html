@@ -10,53 +10,84 @@
   <link rel="stylesheet" href="./styles/global.css" />
   <script src="https://cdn.jsdelivr.net/npm/js-yaml@4.1.0/dist/js-yaml.min.js"></script>
 
-  
   <script>
     tailwind.config = {
       darkMode: 'class'
     }
   </script>
 </head>
-<body class="bg-[#F4F6F8] dark:bg-gray-900 text-gray-800 dark:text-gray-100 flex items-center justify-center h-screen">
-
+<body class="bg-[#F4F6F8] dark:bg-gray-900 text-gray-800 dark:text-gray-100 flex items-center justify-center min-h-screen p-4">
 
   <!-- Login Card -->
-  <div class="bg-white dark:bg-gray-800 p-8 rounded-2xl shadow-xl w-full max-w-md z-10">
+  <div class="bg-white/90 dark:bg-gray-800/90 backdrop-blur-md border border-gray-200/70 dark:border-gray-700/70 p-8 rounded-2xl shadow-xl w-full max-w-md z-10">
     <div class="flex justify-center mb-6">
       <img src="images/logo.png" alt="CardWise Logo" class="w-30 h-30 drop-shadow-md">
     </div>
-    <h2 class="text-xl font-semibold text-center text-gray-700 mb-6">เข้าสู่ระบบ</h2>
+    <h2 class="text-xl font-semibold text-center text-gray-700 dark:text-gray-100 mb-6">เข้าสู่ระบบ</h2>
+
+    <!-- Firebase Config Warning Banner -->
+    <div id="configWarning" class="hidden mb-5 p-4 rounded-xl bg-amber-50 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 text-sm">
+      <p class="font-semibold mb-1">ยังไม่ได้ตั้งค่า Firebase Config</p>
+      <p class="text-xs leading-relaxed">
+        กรุณากรอกค่า <code class="font-mono bg-amber-100 dark:bg-amber-800/60 px-1 rounded">apiKey</code>,
+        <code class="font-mono bg-amber-100 dark:bg-amber-800/60 px-1 rounded">messagingSenderId</code> และ
+        <code class="font-mono bg-amber-100 dark:bg-amber-800/60 px-1 rounded">appId</code>
+        ในไฟล์ <code class="font-mono bg-amber-100 dark:bg-amber-800/60 px-1 rounded">public/config.yaml</code>
+        จาก Firebase Console &rarr; Project Settings &rarr; Your apps
+      </p>
+      <p id="configWarningDetails" class="text-xs mt-1.5 font-medium"></p>
+    </div>
 
     <form id="loginForm">
       <div class="mb-4">
-        <label for="username" class="block text-gray-600 mb-1">ชื่อผู้ใช้</label>
-        <input type="text" id="username" class="w-full border border-gray-300 p-3 rounded-lg 
-         focus:outline-none focus:ring-2 focus:ring-[#4CAF50] 
-         text-gray-800 dark:bg-gray-700 dark:text-gray-100" required />
+        <label for="email" class="block text-gray-600 dark:text-gray-300 mb-1">อีเมล</label>
+        <input type="email" id="email" autocomplete="email" placeholder="name@example.com" class="w-full border border-gray-300 dark:border-gray-600 p-3 rounded-lg
+         focus:outline-none focus:ring-2 focus:ring-[#4CAF50]
+         text-gray-800 dark:bg-gray-700 dark:text-gray-100 dark:placeholder-gray-400" required />
       </div>
       <div class="mb-6">
-        <label for="password" class="block text-gray-600 mb-1">รหัสผ่าน</label>
-        <input type="password" id="password" class="w-full border border-gray-300 p-3 rounded-lg 
-         focus:outline-none focus:ring-2 focus:ring-[#4CAF50] 
-         text-gray-800 dark:bg-gray-700 dark:text-gray-100" required />
+        <label for="password" class="block text-gray-600 dark:text-gray-300 mb-1">รหัสผ่าน</label>
+        <input type="password" id="password" autocomplete="current-password" placeholder="••••••••" class="w-full border border-gray-300 dark:border-gray-600 p-3 rounded-lg
+         focus:outline-none focus:ring-2 focus:ring-[#4CAF50]
+         text-gray-800 dark:bg-gray-700 dark:text-gray-100 dark:placeholder-gray-400" required />
       </div>
-      <button type="submit" class="w-full bg-[#4CAF50] hover:bg-green-600 text-white py-3 rounded-xl font-semibold transition">เข้าสู่ระบบ</button>
+      <button type="submit" class="w-full bg-[#4CAF50] hover:bg-green-600 text-white py-3 rounded-xl font-semibold transition shadow-sm">
+        เข้าสู่ระบบ
+      </button>
     </form>
 
-    <p id="errorMsg" class="text-red-500 mt-4 text-center hidden">ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง</p>
-    
+    <!-- Divider -->
+    <div class="flex items-center my-5">
+      <div class="flex-grow border-t border-gray-200 dark:border-gray-700"></div>
+      <span class="px-3 text-xs text-gray-400 dark:text-gray-500">หรือ</span>
+      <div class="flex-grow border-t border-gray-200 dark:border-gray-700"></div>
+    </div>
+
+    <!-- Google Sign-In Button -->
+    <button type="button" id="googleSignInBtn" class="w-full flex items-center justify-center gap-3 bg-white dark:bg-gray-700/80 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-100 border border-gray-300 dark:border-gray-600 py-3 px-4 rounded-xl font-medium transition shadow-sm">
+      <svg class="w-5 h-5" viewBox="0 0 24 24" aria-hidden="true">
+        <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.44a5.5 5.5 0 0 1-2.39 3.61v3h3.87c2.26-2.08 3.57-5.15 3.57-8.64z"/>
+        <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.71-4.95H1.29v3.1A12 12 0 0 0 12 24z"/>
+        <path fill="#FBBC05" d="M5.29 14.29A7.2 7.2 0 0 1 4.91 12c0-.79.14-1.56.38-2.29v-3.1H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.39l4-3.1z"/>
+        <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.61l4 3.1c.94-2.84 3.59-4.96 6.71-4.96z"/>
+      </svg>
+      <span>เข้าสู่ระบบด้วย Google</span>
+    </button>
+
+    <p id="errorMsg" class="text-red-500 mt-4 text-center text-sm hidden">อีเมลหรือรหัสผ่านไม่ถูกต้อง</p>
+
     <!-- Dark Mode Toggle -->
     <div class="mt-6 text-center">
-      <button onclick="toggleDarkMode()" class="text-sm text-gray-600 dark:text-gray-300 underline hover:text-[#4CAF50] transition">
+      <button type="button" class="text-sm text-gray-600 dark:text-gray-300 underline hover:text-[#4CAF50] transition">
         <span id="themeLabel">เปิดโหมดกลางคืน</span>
       </button>
     </div>
   </div>
 
   <!-- Loading Overlay -->
-  <div id="loadingOverlay" class="fixed inset-0 bg-white bg-opacity-80 z-50 hidden flex items-center justify-center flex-col">
-    <div class="animate-spin h-10 w-10 rounded-full border-4 border-t-green-500 border-gray-300 mb-4"></div>
-    <p class="text-gray-700">กำลังเข้าสู่ระบบ...</p>
+  <div id="loadingOverlay" class="fixed inset-0 bg-white/80 dark:bg-gray-900/80 backdrop-blur-sm z-50 hidden flex items-center justify-center flex-col">
+    <div class="animate-spin h-10 w-10 rounded-full border-4 border-t-green-500 border-gray-300 dark:border-gray-600 mb-4"></div>
+    <p class="text-gray-700 dark:text-gray-200">กำลังเข้าสู่ระบบ...</p>
   </div>
 
   <!-- Toast Notification -->

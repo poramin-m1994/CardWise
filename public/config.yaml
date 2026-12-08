@@ -9,7 +9,22 @@ app:
   theme:
     default_mode: "dark"
 
-# Google Sheets Configuration
+# Firebase Configuration
+firebase:
+  apiKey: "AIzaSyCggNWFD28SA_L9cTttBtdP5HeTwSHjIeM"
+  authDomain: "cardwise-d7be7.firebaseapp.com"
+  projectId: "cardwise-d7be7"
+  storageBucket: "cardwise-d7be7.firebasestorage.app"
+  messagingSenderId: "566484288479"
+  appId: "1:566484288479:web:ada38c167776fa039cfa6a"
+  measurementId: "G-7ZEBMKQ9TH"
+  collections:
+    transactions: "transactions"
+    cards: "cards"
+    categories: "categories"
+    fixed_costs: "fixedCosts"
+
+# Google Sheets Configuration (kept for one-time migration tool)
 google_sheets:
   # Google Apps Script Web App URL
   script_url: "https://script.google.com/macros/s/AKfycbwrcejldAoKiI2v0xUI24aXuf_ZdN78u94se0o46NEDFW-AhxG67LqvkvlDVfcPn3Rmgw/exec"

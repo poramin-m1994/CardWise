@@ -148,7 +148,7 @@
             <i class="fa-regular fa-bell text-xs"></i>
           </button>
 
-          <button onclick="logout()" class="px-3.5 py-2 rounded-xl bg-surface-2 hover:bg-red-500/15 text-slate-300 hover:text-red-400 text-xs font-bold transition flex items-center gap-1.5 border border-slate-border focus:outline-none">
+          <button id="logoutBtn" type="button" class="px-3.5 py-2 rounded-xl bg-surface-2 hover:bg-red-500/15 text-slate-300 hover:text-red-400 text-xs font-bold transition flex items-center gap-1.5 border border-slate-border focus:outline-none">
             <i class="fa-solid fa-arrow-right-from-bracket text-xs"></i>
             <span class="hidden sm:inline">ออกจากระบบ</span>
           </button>
@@ -229,7 +229,7 @@
                 class="w-full bg-surface-0 border border-slate-border text-white text-xs sm:text-sm font-medium rounded-2xl py-3 pl-9 pr-3 outline-none focus:border-mint focus:ring-2 focus:ring-mint/20 transition placeholder-slate-500"
                 placeholder="เช่น อาหาร, เดินทาง, ช้อปปิ้ง..." />
             </div>
-            <button onclick="addItem('category')" type="button"
+            <button id="addCategoryBtn" type="button"
               class="bg-gradient-to-r from-mint to-mint-hover hover:from-mint-light hover:to-mint text-void font-extrabold text-xs sm:text-sm px-5 sm:px-6 rounded-2xl transition-all duration-200 shadow-glow-mint active:scale-[0.98] cursor-pointer flex items-center gap-1.5 flex-shrink-0">
               <i class="fa-solid fa-plus text-xs"></i>
               <span>เพิ่ม</span>
@@ -274,7 +274,7 @@
                 class="w-full bg-surface-0 border border-slate-border text-white text-xs sm:text-sm font-medium rounded-2xl py-3 pl-9 pr-3 outline-none focus:border-mint focus:ring-2 focus:ring-mint/20 transition placeholder-slate-500"
                 placeholder="เช่น KBank Passion, SCB CardX..." />
             </div>
-            <button onclick="addItem('card')" type="button"
+            <button id="addCardBtn" type="button"
               class="bg-gradient-to-r from-mint to-mint-hover hover:from-mint-light hover:to-mint text-void font-extrabold text-xs sm:text-sm px-5 sm:px-6 rounded-2xl transition-all duration-200 shadow-glow-mint active:scale-[0.98] cursor-pointer flex items-center gap-1.5 flex-shrink-0">
               <i class="fa-solid fa-plus text-xs"></i>
               <span>เพิ่ม</span>
@@ -292,7 +292,106 @@
       </section>
 
     </div>
+
+    <!-- One-Time Google Sheets -> Firestore Migration Card -->
+    <section class="mt-6 sm:mt-8 glass-card rounded-3xl p-6 sm:p-7">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-surface-3/70">
+        <div class="flex items-start sm:items-center gap-3.5">
+          <div class="w-11 h-11 rounded-2xl bg-amber-500/10 text-amber-400 flex items-center justify-center text-base shadow-[0_0_15px_rgba(245,158,11,0.15)] flex-shrink-0 border border-amber-500/20">
+            <i class="fa-solid fa-cloud-arrow-up"></i>
+          </div>
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="text-lg font-bold text-white leading-tight">ย้ายข้อมูลจาก Google Sheets</h2>
+              <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-amber-500/10 text-amber-300 border border-amber-500/25">
+                One-Time Migration
+              </span>
+            </div>
+            <p class="text-xs sm:text-sm text-slate-400 font-medium mt-1">
+              นำเข้าข้อมูล <span class="text-slate-200 font-semibold">Cards</span>, <span class="text-slate-200 font-semibold">Categories</span>, <span class="text-slate-200 font-semibold">FixedCosts</span> และ <span class="text-slate-200 font-semibold">Data (รายการใช้จ่าย)</span> จาก Google Sheet เดิมเข้าสู่ Firebase Firestore โดยอัตโนมัติ พร้อมระบบตรวจสอบข้อมูลซ้ำอย่างปลอดภัย (สามารถกดรันซ้ำได้โดยไม่สร้างรายการซ้ำ)
+            </p>
+          </div>
+        </div>
+
+        <button id="startMigrationBtn" type="button"
+          class="bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 disabled:opacity-50 disabled:cursor-not-allowed text-void font-extrabold text-xs sm:text-sm px-5 py-3 rounded-2xl transition-all duration-200 shadow-[0_0_20px_-4px_rgba(245,158,11,0.35)] active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2 flex-shrink-0">
+          <i id="migrationBtnIcon" class="fa-solid fa-database text-xs"></i>
+          <span id="migrationBtnText">เริ่มย้ายข้อมูลเข้า Firestore</span>
+        </button>
+      </div>
+
+      <!-- Live Progress Area -->
+      <div id="migrationStatusBox" class="hidden mt-5 space-y-4">
+        <div class="flex items-center gap-3 bg-surface-0/80 border border-slate-border/60 rounded-2xl px-4 py-3">
+          <div id="migrationSpinner" class="w-4 h-4 border-2 border-mint/25 border-t-mint rounded-full animate-spin flex-shrink-0"></div>
+          <i id="migrationDoneIcon" class="fa-solid fa-circle-check text-mint text-sm hidden flex-shrink-0"></i>
+          <p id="migrationProgressText" class="text-xs sm:text-sm font-semibold text-slate-200">กำลังเตรียมการย้ายข้อมูล...</p>
+        </div>
+
+        <div id="migrationLog"
+          class="bg-surface-0/90 border border-slate-border/50 rounded-2xl p-4 max-h-48 overflow-y-auto font-mono text-[11px] leading-relaxed text-slate-300 space-y-1">
+        </div>
+      </div>
+
+      <!-- Final Summary Breakdown -->
+      <div id="migrationSummary" class="hidden mt-5 space-y-4">
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4" id="migrationSummaryCards"></div>
+
+        <div id="migrationErrorsBox" class="hidden bg-coral-dim border border-coral/30 rounded-2xl p-4">
+          <div class="flex items-center gap-2 text-coral font-bold text-xs sm:text-sm mb-2">
+            <i class="fa-solid fa-triangle-exclamation"></i>
+            <span id="migrationErrorsTitle">พบข้อผิดพลาดบางรายการ</span>
+          </div>
+          <ul id="migrationErrorsList" class="list-disc list-inside text-xs text-slate-200 space-y-1 max-h-40 overflow-y-auto"></ul>
+        </div>
+      </div>
+    </section>
   </main>
+
+  <!-- Edit (Rename) Modal -->
+  <div id="editItemModal"
+    class="fixed inset-0 z-[1500] bg-void/80 backdrop-blur-md flex items-center justify-center p-4 opacity-0 pointer-events-none transition-opacity duration-200"
+    aria-hidden="true">
+    <div id="editModalCard"
+      class="glass-card rounded-3xl p-6 sm:p-7 w-full max-w-md shadow-popover border border-slate-border/80 transform scale-95 transition-transform duration-200">
+      <div class="flex items-center justify-between pb-4 border-b border-surface-3/70 mb-5">
+        <div class="flex items-center gap-3">
+          <div id="editModalIconBox" class="w-9 h-9 rounded-xl bg-mint/10 text-mint flex items-center justify-center text-sm">
+            <i id="editModalIcon" class="fa-solid fa-pen-to-square"></i>
+          </div>
+          <div>
+            <h3 id="editModalTitle" class="text-base font-bold text-white leading-tight">แก้ไขชื่อรายการ</h3>
+            <span id="editModalSubtitle" class="text-[11px] text-slate-400 font-medium">Rename Item</span>
+          </div>
+        </div>
+        <button id="closeEditModalBtn" type="button"
+          class="w-8 h-8 rounded-xl bg-surface-2 hover:bg-surface-3 text-slate-400 hover:text-white flex items-center justify-center transition cursor-pointer">
+          <i class="fa-solid fa-xmark text-xs"></i>
+        </button>
+      </div>
+
+      <form id="editItemForm" class="space-y-5">
+        <div>
+          <label for="editItemName" class="block text-xs font-bold text-slate-300 mb-2">ชื่อใหม่</label>
+          <input id="editItemName" type="text" required
+            class="w-full bg-surface-0 border border-slate-border text-white text-sm font-medium rounded-2xl py-3 px-4 outline-none focus:border-mint focus:ring-2 focus:ring-mint/20 transition placeholder-slate-500"
+            placeholder="ระบุชื่อใหม่..." />
+        </div>
+
+        <div class="flex items-center justify-end gap-2.5 pt-1">
+          <button id="cancelEditBtn" type="button"
+            class="px-4 py-2.5 rounded-2xl bg-surface-2 hover:bg-surface-3 text-slate-300 hover:text-white text-xs font-bold transition border border-slate-border cursor-pointer">
+            ยกเลิก
+          </button>
+          <button id="saveEditBtn" type="submit"
+            class="bg-gradient-to-r from-mint to-mint-hover hover:from-mint-light hover:to-mint text-void font-extrabold text-xs px-5 py-2.5 rounded-2xl transition-all duration-200 shadow-glow-mint active:scale-[0.98] cursor-pointer flex items-center gap-1.5">
+            <i class="fa-solid fa-check text-xs"></i>
+            <span>บันทึกการแก้ไข</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <!-- Toast Notification Pill -->
   <div id="toast"
@@ -303,7 +402,7 @@
 
   <!-- Script -->
   <script src="https://cdn.jsdelivr.net/npm/js-yaml@4.1.0/dist/js-yaml.min.js"></script>
-  <script type="module" src="./js/manage.js?v=1.0.1"></script>
+  <script type="module" src="./js/manage.js?v=2.0.0"></script>
 
 </body>
 

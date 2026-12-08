@@ -1,12 +1,20 @@
 import { applyTheme, toggleDarkMode } from './theme.js';
-import { checkLogin, logout } from './auth.js';
-import { fetchSheet, fetchExpenses, fetchFixedCosts, postFixedCost, deleteFixedCost } from './sheets.js';
+import { requireAuth, logout } from './auth.js';
+import {
+    getFixedCosts,
+    createFixedCost,
+    updateFixedCost,
+    deleteFixedCost,
+    getCards,
+    getTransactions
+} from './firestore-service.js';
+import { beToIsoDate, isoToBeDate, todayBeDate } from './dto/index.js';
 
 document.getElementById('themeLabel')?.addEventListener('click', toggleDarkMode);
-document.querySelector('button[onclick="logout()"]')?.addEventListener('click', logout);
+document.getElementById('logoutBtn')?.addEventListener('click', logout);
+window.logout = logout;
 
-// ตรวจสอบ session และ theme
-checkLogin();
+// Apply theme immediately to avoid flash
 applyTheme();
 
 const loadingOverlay = document.getElementById('loadingOverlay');
@@ -22,9 +30,22 @@ function toggleLoading(show) {
 
 let cachedCards = [];
 let cachedFixedCosts = [];
-let cachedExpenses = [];
+let cachedTransactions = [];
 let currentFilter = 'all';
 let currentSearch = '';
+let toastTimer = null;
+
+/**
+ * Escape HTML special characters for safe template rendering
+ */
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
 
 /**
  * Format currency helper
@@ -35,41 +56,87 @@ function formatMoney(amount) {
 }
 
 /**
- * Populate Cards dropdown in the add form
+ * Populate a card <select> element with available cards
  */
-function populateCards(cards) {
-    cachedCards = cards || [];
-    const select = document.getElementById('fcCard');
+function populateCardSelect(select, cards, selectedValue = '') {
     if (!select) return;
 
     if (!Array.isArray(cards) || cards.length === 0) {
-        select.innerHTML = '<option value="">ไม่มีข้อมูลบัตร (กรุณาเพิ่มในหน้าจัดการ)</option>';
+        select.innerHTML = '<option value="" class="bg-surface-1 text-white">ไม่มีข้อมูลบัตร (กรุณาเพิ่มในหน้าจัดการ)</option>';
+        if (selectedValue) {
+            const fallbackOpt = document.createElement('option');
+            fallbackOpt.value = selectedValue;
+            fallbackOpt.textContent = selectedValue;
+            fallbackOpt.className = 'bg-surface-1 text-white';
+            select.appendChild(fallbackOpt);
+            select.value = selectedValue;
+        }
         return;
     }
 
-    select.innerHTML = '<option value="">เลือกบัตรที่ต้องการผูก</option>';
+    select.innerHTML = '<option value="" class="bg-surface-1 text-white">เลือกบัตรที่ต้องการผูก</option>';
+    const seen = new Set();
+
     cards.forEach(c => {
+        const cardName = (c.name || '').trim();
+        if (!cardName || seen.has(cardName)) return;
+        seen.add(cardName);
+
         const opt = document.createElement('option');
-        opt.value = c.name;
-        opt.textContent = c.name;
+        opt.value = cardName;
+        opt.textContent = cardName;
         opt.className = 'bg-surface-1 text-white';
         select.appendChild(opt);
     });
+
+    // Preserve existing card value on edit if card was later renamed/deleted
+    if (selectedValue && !seen.has(selectedValue)) {
+        const legacyOpt = document.createElement('option');
+        legacyOpt.value = selectedValue;
+        legacyOpt.textContent = selectedValue;
+        legacyOpt.className = 'bg-surface-1 text-white';
+        select.appendChild(legacyOpt);
+    }
+
+    if (selectedValue) {
+        select.value = selectedValue;
+    }
 }
 
 /**
- * Calculate cumulative payments for a fixed cost item from Expenses history
+ * Populate Cards dropdowns in both Add and Edit forms
  */
-function calculateFixedCostProgress(item, expenses) {
-    if (!Array.isArray(expenses)) return { totalPaid: 0, progressPercent: 0, remainingAmount: 0, isCompleted: false };
+function populateCards(cards) {
+    cachedCards = cards || [];
+    const addSelect = document.getElementById('fcCard');
+    const editSelect = document.getElementById('editFcCard');
 
-    const tagPattern = `[Fixed Cost: ${item.name}]`;
+    const prevAddVal = addSelect?.value || '';
+    const prevEditVal = editSelect?.value || '';
+
+    populateCardSelect(addSelect, cachedCards, prevAddVal);
+    populateCardSelect(editSelect, cachedCards, prevEditVal);
+}
+
+/**
+ * Calculate cumulative payments for a fixed cost item from Transactions history.
+ * Supports both Firestore relational `tx.fixedCostId === fc.id` AND legacy `[Fixed Cost: <name>]` tags in `tx.note`.
+ */
+function calculateFixedCostProgress(item, transactions) {
+    if (!Array.isArray(transactions)) {
+        return { totalPaid: 0, progressPercent: 0, remainingAmount: 0, isCompleted: false, targetAmount: 0 };
+    }
+
+    const tagPattern = item.name ? `[Fixed Cost: ${item.name}]` : '';
     let totalPaid = 0;
 
-    expenses.forEach(exp => {
-        const note = (exp.note || '').toString();
-        if (note.includes(tagPattern)) {
-            const amt = Math.abs(parseFloat(exp.amount) || 0);
+    transactions.forEach(tx => {
+        const matchedById = Boolean(item.id && tx.fixedCostId && tx.fixedCostId === item.id);
+        const note = (tx.note || '').toString();
+        const matchedByTag = Boolean(tagPattern && note.includes(tagPattern));
+
+        if (matchedById || matchedByTag) {
+            const amt = Math.abs(parseFloat(tx.amount) || 0);
             totalPaid += amt;
         }
     });
@@ -85,7 +152,7 @@ function calculateFixedCostProgress(item, expenses) {
 /**
  * Update top metric cards
  */
-function updateSummaryStats(fixedCosts, expenses) {
+function updateSummaryStats(fixedCosts, transactions) {
     const totalCountElem = document.getElementById('statTotalCount');
     const installmentCountElem = document.getElementById('statInstallmentCount');
     const totalTargetElem = document.getElementById('statTotalTargetAmount');
@@ -93,12 +160,12 @@ function updateSummaryStats(fixedCosts, expenses) {
 
     const totalCount = fixedCosts.length;
     const installmentItems = fixedCosts.filter(fc => fc.type === 'ผ่อนบัตร');
-    
+
     let totalTarget = 0;
     let totalRemaining = 0;
 
     fixedCosts.forEach(fc => {
-        const { targetAmount, remainingAmount } = calculateFixedCostProgress(fc, expenses);
+        const { targetAmount, remainingAmount } = calculateFixedCostProgress(fc, transactions);
         if (targetAmount > 0) {
             totalTarget += targetAmount;
             totalRemaining += remainingAmount;
@@ -123,14 +190,14 @@ function updateSummaryStats(fixedCosts, expenses) {
 /**
  * Render Fixed Cost List items
  */
-function renderFixedCostList(fixedCosts, expenses) {
+function renderFixedCostList(fixedCosts, transactions) {
     const container = document.getElementById('fixedCostListContainer');
     if (!container) return;
 
-    updateSummaryStats(fixedCosts, expenses);
+    updateSummaryStats(fixedCosts, transactions);
 
     // Filter
-    let filtered = fixedCosts.filter(item => {
+    const filtered = fixedCosts.filter(item => {
         if (currentFilter === 'ทั่วไป' && item.type === 'ผ่อนบัตร') return false;
         if (currentFilter === 'ผ่อนบัตร' && item.type !== 'ผ่อนบัตร') return false;
         if (currentSearch) {
@@ -156,8 +223,13 @@ function renderFixedCostList(fixedCosts, expenses) {
     }
 
     container.innerHTML = filtered.map(item => {
-        const { totalPaid, progressPercent, remainingAmount, isCompleted, targetAmount } = calculateFixedCostProgress(item, expenses);
+        const { totalPaid, progressPercent, remainingAmount, isCompleted, targetAmount } = calculateFixedCostProgress(item, transactions);
         const isInstallment = item.type === 'ผ่อนบัตร';
+        const safeId = escapeHtml(item.id || '');
+        const safeName = escapeHtml(item.name || '');
+        const safeType = escapeHtml(item.type || 'ทั่วไป');
+        const safeCard = escapeHtml(item.card || 'ไม่ระบุบัตร');
+        const safeEndDate = escapeHtml(item.end_date || '');
 
         return `
             <div class="glass-card glass-card-hover p-4 sm:p-5 rounded-2xl border border-slate-border flex flex-col gap-3 group transition-all duration-200">
@@ -170,13 +242,13 @@ function renderFixedCostList(fixedCosts, expenses) {
                         </div>
                         <div class="min-w-0">
                             <div class="flex items-center gap-2 flex-wrap">
-                                <h3 class="text-sm sm:text-base font-extrabold text-white truncate">${item.name}</h3>
+                                <h3 class="text-sm sm:text-base font-extrabold text-white truncate">${safeName}</h3>
                                 <span class="text-[10px] font-bold px-2 py-0.5 rounded-lg border ${
-                                    isInstallment 
-                                        ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30' 
+                                    isInstallment
+                                        ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
                                         : 'bg-surface-2 text-slate-300 border-slate-border'
                                 }">
-                                    ${item.type || 'ทั่วไป'}
+                                    ${safeType}
                                 </span>
                                 ${isCompleted ? `
                                     <span class="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-mint/15 text-mint border border-mint/30 flex items-center gap-1">
@@ -187,30 +259,39 @@ function renderFixedCostList(fixedCosts, expenses) {
                             <div class="flex items-center gap-2 text-xs text-slate-400 mt-1 flex-wrap">
                                 <span class="flex items-center gap-1 font-semibold text-slate-300">
                                     <i class="fa-regular fa-credit-card text-[11px] text-mint"></i>
-                                    ${item.card || 'ไม่ระบุบัตร'}
+                                    ${safeCard}
                                 </span>
                                 <span>•</span>
                                 <span class="flex items-center gap-1">
                                     <i class="fa-regular fa-calendar-check text-[11px]"></i>
                                     จ่ายทุกวันที่ <strong class="text-white">${item.due_day || 1}</strong>
                                 </span>
-                                ${item.end_date ? `
+                                ${safeEndDate ? `
                                     <span>•</span>
                                     <span class="flex items-center gap-1">
                                         <i class="fa-regular fa-calendar-xmark text-[11px] text-coral"></i>
-                                        ถึงวันที่ ${item.end_date}
+                                        ถึงวันที่ ${safeEndDate}
                                     </span>
                                 ` : ''}
                             </div>
                         </div>
                     </div>
 
-                    <!-- Delete Button -->
-                    <button onclick="handleDeleteFixedCost('${item.id || ''}', '${item.name}')" type="button"
-                        class="text-xs font-bold text-slate-400 hover:text-coral transition-colors px-2.5 py-1.5 rounded-xl hover:bg-coral-dim cursor-pointer flex items-center gap-1 flex-shrink-0" title="ลบรายการนี้">
-                        <i class="fa-solid fa-trash-can text-xs"></i>
-                        <span class="hidden sm:inline">ลบ</span>
-                    </button>
+                    <!-- Action Buttons: Edit & Delete -->
+                    <div class="flex items-center gap-1 flex-shrink-0">
+                        <button type="button" data-action="edit" data-id="${safeId}"
+                            class="text-xs font-bold text-slate-400 hover:text-mint transition-colors px-2.5 py-1.5 rounded-xl hover:bg-mint/10 cursor-pointer flex items-center gap-1"
+                            title="แก้ไขรายการนี้">
+                            <i class="fa-solid fa-pen-to-square text-xs"></i>
+                            <span class="hidden sm:inline">แก้ไข</span>
+                        </button>
+                        <button type="button" data-action="delete" data-id="${safeId}"
+                            class="text-xs font-bold text-slate-400 hover:text-coral transition-colors px-2.5 py-1.5 rounded-xl hover:bg-coral-dim cursor-pointer flex items-center gap-1"
+                            title="ลบรายการนี้">
+                            <i class="fa-solid fa-trash-can text-xs"></i>
+                            <span class="hidden sm:inline">ลบ</span>
+                        </button>
+                    </div>
                 </div>
 
                 <!-- Progress Bar Section (If Target Amount is set) -->
@@ -244,6 +325,54 @@ function renderFixedCostList(fixedCosts, expenses) {
 }
 
 /**
+ * Open Edit Fixed Cost Modal pre-filled with the selected item's data
+ */
+function openEditFixedCostModal(id) {
+    const item = cachedFixedCosts.find(fc => fc.id === id);
+    if (!item) {
+        showToast('ไม่พบรายการ Fixed Cost ที่ต้องการแก้ไข', 'error');
+        return;
+    }
+
+    const modal = document.getElementById('editFixedCostModal');
+    if (!modal) return;
+
+    document.getElementById('editFcId').value = item.id || '';
+    document.getElementById('editFcName').value = item.name || '';
+
+    const editCardSelect = document.getElementById('editFcCard');
+    populateCardSelect(editCardSelect, cachedCards, item.card || '');
+
+    const typeValue = item.type === 'ผ่อนบัตร' ? 'ผ่อนบัตร' : 'ทั่วไป';
+    const typeRadio = document.querySelector(`input[name="editFcType"][value="${typeValue}"]`);
+    if (typeRadio) typeRadio.checked = true;
+
+    document.getElementById('editFcDueDay').value = item.due_day ?? '';
+    document.getElementById('editFcTargetAmount').value =
+        item.target_amount !== null && item.target_amount !== undefined && item.target_amount !== ''
+            ? item.target_amount
+            : '';
+
+    const isoEndDate = beToIsoDate(item.end_date || item.endDateIso || '');
+    document.getElementById('editFcEndDate').value = isoEndDate;
+
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+    document.getElementById('editFcName')?.focus();
+}
+
+/**
+ * Close Edit Fixed Cost Modal
+ */
+function closeEditFixedCostModal() {
+    const modal = document.getElementById('editFixedCostModal');
+    if (!modal) return;
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+    document.getElementById('editFixedCostForm')?.reset();
+}
+
+/**
  * Handle Add Fixed Cost submission
  */
 async function handleAddFixedCost(e) {
@@ -253,126 +382,182 @@ async function handleAddFixedCost(e) {
     const card = document.getElementById('fcCard').value;
     const type = document.querySelector('input[name="fcType"]:checked')?.value || 'ทั่วไป';
     const dueDay = parseInt(document.getElementById('fcDueDay').value, 10);
-    const targetAmountInput = document.getElementById('fcTargetAmount').value;
-    const endDate = document.getElementById('fcEndDate').value;
+    const targetAmountInput = document.getElementById('fcTargetAmount').value.trim();
+    const endDateIso = document.getElementById('fcEndDate').value.trim();
 
     if (!name) {
-        showToast("กรุณาระบุชื่อรายการ Fixed Cost", "error");
+        showToast('กรุณาระบุชื่อรายการ Fixed Cost', 'error');
         return;
     }
     if (!card) {
-        showToast("กรุณาเลือกบัตรที่ต้องการผูก", "error");
+        showToast('กรุณาเลือกบัตรที่ต้องการผูก', 'error');
         return;
     }
     if (isNaN(dueDay) || dueDay < 1 || dueDay > 31) {
-        showToast("กรุณาระบุวันที่ต้องจ่ายระหว่าง 1 ถึง 31", "error");
+        showToast('กรุณาระบุวันที่ต้องจ่ายระหว่าง 1 ถึง 31', 'error');
         return;
     }
 
-    let formattedEndDate = '';
-    if (endDate) {
-        const dEnd = dayjs(endDate);
-        if (dEnd.isValid()) {
-            formattedEndDate = `${String(dEnd.date()).padStart(2, '0')}/${String(dEnd.month() + 1).padStart(2, '0')}/${dEnd.year() + 543}`;
-        }
+    const formattedEndDate = endDateIso ? isoToBeDate(endDateIso) : '';
+    const targetAmount = targetAmountInput !== '' ? parseFloat(targetAmountInput) : null;
+
+    if (targetAmount !== null && (Number.isNaN(targetAmount) || targetAmount < 0)) {
+        showToast('ยอดรวมเป้าหมายต้องเป็นตัวเลขที่มากกว่าหรือเท่ากับ 0', 'error');
+        return;
     }
-    const now = dayjs();
-    const formattedCreatedAt = `${String(now.date()).padStart(2, '0')}/${String(now.month() + 1).padStart(2, '0')}/${now.year() + 543}`;
 
     const itemData = {
-        id: 'fc_' + Date.now(),
-        name: name,
-        card: card,
-        type: type,
+        name,
+        card,
+        type,
         due_day: dueDay,
         end_date: formattedEndDate,
-        target_amount: targetAmountInput ? parseFloat(targetAmountInput) : '',
-        created_at: formattedCreatedAt
+        endDateIso: endDateIso || '',
+        target_amount: targetAmount,
+        created_at: todayBeDate()
     };
 
     toggleLoading(true);
 
     try {
-        await postFixedCost(itemData);
-        showToast("เพิ่ม Fixed Cost เรียบร้อยแล้ว!");
+        await createFixedCost(itemData);
+        showToast('เพิ่ม Fixed Cost เรียบร้อยแล้ว!');
 
         // Reset form
         document.getElementById('addFixedCostForm').reset();
-        document.querySelector('input[name="fcType"][value="ทั่วไป"]').checked = true;
+        const defaultTypeRadio = document.querySelector('input[name="fcType"][value="ทั่วไป"]');
+        if (defaultTypeRadio) defaultTypeRadio.checked = true;
 
         // Refresh list
-        await loadAllData(true);
+        await loadAllData();
     } catch (err) {
-        console.error("Error adding fixed cost:", err);
-        showToast("เกิดข้อผิดพลาดในการบันทึก", "error");
+        console.error('Error adding fixed cost:', err);
+        showToast(err?.message || 'เกิดข้อผิดพลาดในการบันทึก', 'error');
     } finally {
         toggleLoading(false);
     }
 }
 
 /**
- * Handle Delete Fixed Cost
+ * Handle Edit Fixed Cost submission
  */
-window.handleDeleteFixedCost = async function(id, name) {
-    if (!confirm(`คุณต้องการลบรายการ Fixed Cost "${name}" หรือไม่?`)) return;
+async function handleEditFixedCostSubmit(e) {
+    e.preventDefault();
+
+    const id = document.getElementById('editFcId').value.trim();
+    const name = document.getElementById('editFcName').value.trim();
+    const card = document.getElementById('editFcCard').value;
+    const type = document.querySelector('input[name="editFcType"]:checked')?.value || 'ทั่วไป';
+    const dueDay = parseInt(document.getElementById('editFcDueDay').value, 10);
+    const targetAmountInput = document.getElementById('editFcTargetAmount').value.trim();
+    const endDateIso = document.getElementById('editFcEndDate').value.trim();
+
+    if (!id) {
+        showToast('ไม่พบรหัสรายการที่ต้องการแก้ไข', 'error');
+        return;
+    }
+    if (!name) {
+        showToast('กรุณาระบุชื่อรายการ Fixed Cost', 'error');
+        return;
+    }
+    if (!card) {
+        showToast('กรุณาเลือกบัตรที่ต้องการผูก', 'error');
+        return;
+    }
+    if (isNaN(dueDay) || dueDay < 1 || dueDay > 31) {
+        showToast('กรุณาระบุวันที่ต้องจ่ายระหว่าง 1 ถึง 31', 'error');
+        return;
+    }
+
+    const formattedEndDate = endDateIso ? isoToBeDate(endDateIso) : '';
+    const targetAmount = targetAmountInput !== '' ? parseFloat(targetAmountInput) : null;
+
+    if (targetAmount !== null && (Number.isNaN(targetAmount) || targetAmount < 0)) {
+        showToast('ยอดรวมเป้าหมายต้องเป็นตัวเลขที่มากกว่าหรือเท่ากับ 0', 'error');
+        return;
+    }
+
+    const updates = {
+        name,
+        card,
+        type,
+        due_day: dueDay,
+        end_date: formattedEndDate,
+        endDateIso: endDateIso || '',
+        target_amount: targetAmount
+    };
 
     toggleLoading(true);
+
     try {
-        await deleteFixedCost(id, name);
-        showToast(`ลบรายการ "${name}" เรียบร้อยแล้ว`);
-        await loadAllData(true);
+        await updateFixedCost(id, updates);
+        closeEditFixedCostModal();
+        showToast(`อัปเดตรายการ "${name}" เรียบร้อยแล้ว!`);
+        await loadAllData();
     } catch (err) {
-        console.error("Error deleting fixed cost:", err);
-        showToast("เกิดข้อผิดพลาดในการลบ", "error");
+        console.error('Error updating fixed cost:', err);
+        showToast(err?.message || 'เกิดข้อผิดพลาดในการแก้ไขรายการ', 'error');
     } finally {
         toggleLoading(false);
     }
-};
+}
 
 /**
- * Fetch and load all data
+ * Handle Delete Fixed Cost using Firestore doc.id
  */
-async function loadAllData(forceRefresh = false) {
+async function handleDeleteFixedCost(id) {
+    if (!id) {
+        showToast('ไม่พบรหัสรายการที่ต้องการลบ', 'error');
+        return;
+    }
+
+    const item = cachedFixedCosts.find(fc => fc.id === id);
+    const displayName = item?.name || id;
+
+    if (!confirm(`คุณต้องการลบรายการ Fixed Cost "${displayName}" หรือไม่?`)) return;
+
+    toggleLoading(true);
     try {
-        // 1. Fetch Cards
-        const cards = await fetchSheet("Cards", {
-            onFreshData: (freshCards) => populateCards(freshCards),
-            forceRefresh
-        });
+        await deleteFixedCost(id);
+        showToast(`ลบรายการ "${displayName}" เรียบร้อยแล้ว`);
+        await loadAllData();
+    } catch (err) {
+        console.error('Error deleting fixed cost:', err);
+        showToast(err?.message || 'เกิดข้อผิดพลาดในการลบ', 'error');
+    } finally {
+        toggleLoading(false);
+    }
+}
+
+window.openEditFixedCostModal = openEditFixedCostModal;
+window.handleDeleteFixedCost = handleDeleteFixedCost;
+
+/**
+ * Fetch and load all data from Firestore
+ */
+async function loadAllData() {
+    try {
+        const [cards, transactions, fixedCosts] = await Promise.all([
+            getCards(),
+            getTransactions(),
+            getFixedCosts()
+        ]);
+
         populateCards(cards);
-
-        // 2. Fetch Expenses (to calculate payments & progress)
-        const expenses = await fetchExpenses({
-            onFreshData: (freshExp) => {
-                cachedExpenses = freshExp;
-                renderFixedCostList(cachedFixedCosts, freshExp);
-            },
-            forceRefresh
-        });
-        cachedExpenses = expenses;
-
-        // 3. Fetch Fixed Costs
-        const fixedCosts = await fetchFixedCosts({
-            onFreshData: (freshFc) => {
-                cachedFixedCosts = freshFc;
-                renderFixedCostList(freshFc, cachedExpenses);
-            },
-            forceRefresh
-        });
+        cachedTransactions = transactions;
         cachedFixedCosts = fixedCosts;
 
-        renderFixedCostList(cachedFixedCosts, cachedExpenses);
-
+        renderFixedCostList(cachedFixedCosts, cachedTransactions);
     } catch (err) {
-        console.error("Error loading fixed cost data:", err);
-        showToast("ไม่สามารถโหลดข้อมูลได้", "error");
+        console.error('Error loading fixed cost data:', err);
+        showToast(err?.message || 'ไม่สามารถโหลดข้อมูลได้', 'error');
     }
 }
 
 /**
  * Show Toast Notification
  */
-function showToast(message, type = "success") {
+function showToast(message, type = 'success') {
     const toast = document.getElementById('toast');
     const toastMsg = document.getElementById('toastMessage');
     const toastIcon = document.getElementById('toastIcon');
@@ -380,37 +565,73 @@ function showToast(message, type = "success") {
     if (!toast || !toastMsg) return;
 
     toastMsg.textContent = message;
-    
-    if (type === "error") {
+
+    if (type === 'error') {
         toast.classList.remove('border-l-mint');
         toast.classList.add('border-l-coral');
-        toastIcon.className = "fa-solid fa-circle-exclamation text-coral";
+        if (toastIcon) toastIcon.className = 'fa-solid fa-circle-exclamation text-coral';
     } else {
         toast.classList.add('border-l-mint');
         toast.classList.remove('border-l-coral');
-        toastIcon.className = "fa-solid fa-circle-check text-mint";
+        if (toastIcon) toastIcon.className = 'fa-solid fa-circle-check text-mint';
     }
 
     toast.classList.remove('opacity-0', '-translate-y-10');
     toast.classList.add('opacity-100', 'translate-y-0');
 
-    setTimeout(() => {
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
         toast.classList.add('opacity-0', '-translate-y-10');
         toast.classList.remove('opacity-100', 'translate-y-0');
     }, 3000);
 }
 
 // Event Listeners on DOMContentLoaded
-document.addEventListener('DOMContentLoaded', () => {
-    // Form submit
+document.addEventListener('DOMContentLoaded', async () => {
+    // Wait for Firebase Auth before loading data
+    const user = await requireAuth();
+    if (!user) return;
+
+    // Add form submit
     document.getElementById('addFixedCostForm')?.addEventListener('submit', handleAddFixedCost);
+
+    // Edit form submit & modal controls
+    document.getElementById('editFixedCostForm')?.addEventListener('submit', handleEditFixedCostSubmit);
+    document.getElementById('closeEditModalBtn')?.addEventListener('click', closeEditFixedCostModal);
+    document.getElementById('cancelEditModalBtn')?.addEventListener('click', closeEditFixedCostModal);
+    document.getElementById('editFixedCostModal')?.addEventListener('click', (e) => {
+        if (e.target === e.currentTarget) closeEditFixedCostModal();
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            const modal = document.getElementById('editFixedCostModal');
+            if (modal && !modal.classList.contains('hidden')) {
+                closeEditFixedCostModal();
+            }
+        }
+    });
+
+    // Event delegation for Edit and Delete buttons on Fixed Cost cards
+    document.getElementById('fixedCostListContainer')?.addEventListener('click', (e) => {
+        const actionBtn = e.target.closest('button[data-action]');
+        if (!actionBtn) return;
+
+        const action = actionBtn.dataset.action;
+        const id = actionBtn.dataset.id;
+
+        if (action === 'edit') {
+            openEditFixedCostModal(id);
+        } else if (action === 'delete') {
+            handleDeleteFixedCost(id);
+        }
+    });
 
     // Sync button
     document.getElementById('syncFixedCostBtn')?.addEventListener('click', async () => {
         toggleLoading(true);
-        await loadAllData(true);
+        await loadAllData();
         toggleLoading(false);
-        showToast("รีเฟรชข้อมูลล่าสุดเรียบร้อย!");
+        showToast('รีเฟรชข้อมูลล่าสุดเรียบร้อย!');
     });
 
     // Scroll to form button
@@ -427,16 +648,16 @@ document.addEventListener('DOMContentLoaded', () => {
             });
             btn.className = 'fc-filter-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-mint text-void shadow-sm transition cursor-pointer';
             currentFilter = btn.dataset.filter;
-            renderFixedCostList(cachedFixedCosts, cachedExpenses);
+            renderFixedCostList(cachedFixedCosts, cachedTransactions);
         });
     });
 
     // Search input
     document.getElementById('fcSearchInput')?.addEventListener('input', (e) => {
         currentSearch = e.target.value.trim();
-        renderFixedCostList(cachedFixedCosts, cachedExpenses);
+        renderFixedCostList(cachedFixedCosts, cachedTransactions);
     });
 
     // Initial load
-    loadAllData(false);
+    await loadAllData();
 });

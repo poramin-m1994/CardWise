@@ -1,8 +1,24 @@
+/**
+ * CardWise Data Compatibility Layer (sheets.js)
+ *
+ * All primary CRUD operations are now backed by Firebase Firestore via firestore-service.js.
+ * Also exports `fetchLegacyGoogleSheet(sheetName)` for the one-time Google Sheets -> Firestore migration tool.
+ */
+
 import { getGoogleSheetUrl, getConfigSync } from './config.js';
+import {
+  getTransactions,
+  createTransaction,
+  getCards,
+  getCategories,
+  getFixedCosts,
+  createFixedCost,
+  deleteFixedCost as deleteFirestoreFixedCost,
+  getLastSyncTime
+} from './firestore-service.js';
 
-// Fallback constant (synced from config)
+// Kept for backward compatibility
 const SHEET_URL = getConfigSync('google_sheets.script_url', '');
-
 
 const CACHE_KEYS = {
   EXPENSES: getConfigSync('cache.keys.expenses', 'cardwise_cache_expenses'),
@@ -12,9 +28,6 @@ const CACHE_KEYS = {
   LAST_SYNC: getConfigSync('cache.keys.last_sync', 'cardwise_last_sync_time')
 };
 
-/**
- * Get cached data from localStorage
- */
 function getCache(key) {
   try {
     const raw = localStorage.getItem(key);
@@ -25,9 +38,6 @@ function getCache(key) {
   }
 }
 
-/**
- * Save data to localStorage
- */
 function setCache(key, data) {
   try {
     localStorage.setItem(key, JSON.stringify(data));
@@ -37,15 +47,12 @@ function setCache(key, data) {
   }
 }
 
-/**
- * Invalidate a specific cache or all caches
- */
 function invalidateCache(key = null) {
   try {
     if (key) {
       localStorage.removeItem(key);
     } else {
-      Object.values(CACHE_KEYS).forEach(k => localStorage.removeItem(k));
+      Object.values(CACHE_KEYS).forEach((k) => localStorage.removeItem(k));
     }
   } catch (e) {
     console.warn('[Cache] Error clearing cache:', e);
@@ -53,177 +60,132 @@ function invalidateCache(key = null) {
 }
 
 /**
- * Get formatted last sync time string
+ * Clear all legacy localStorage cache keys (without touching auth/theme state).
  */
-function getLastSyncTime() {
-  const raw = localStorage.getItem(CACHE_KEYS.LAST_SYNC);
-  if (!raw) return null;
-  try {
-    const date = new Date(raw);
-    return date.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
-  } catch (e) {
-    return null;
-  }
+function clearAllCache() {
+  invalidateCache(null);
 }
 
 /**
- * Fetch a specific sheet (e.g., Cards, Categories) with SWR Caching
+ * Fetch a logical sheet/collection backed by Firestore.
+ * @param {string} sheetName - 'Cards' | 'Categories' | 'FixedCosts' | 'Data'
+ * @param {Object} [options]
+ * @returns {Promise<Array>}
  */
-async function fetchSheet(sheetName, { onFreshData = null, forceRefresh = false } = {}) {
-  let cacheKey = CACHE_KEYS.CATEGORIES;
-  const lower = sheetName.toLowerCase();
+async function fetchSheet(sheetName, { onFreshData = null } = {}) {
+  const lower = String(sheetName || '').toLowerCase();
+  let data = [];
+
   if (lower === 'cards') {
-    cacheKey = CACHE_KEYS.CARDS;
+    data = await getCards();
+  } else if (lower === 'categories') {
+    data = await getCategories();
   } else if (lower === 'fixedcosts' || lower === 'fixed_costs') {
-    cacheKey = CACHE_KEYS.FIXED_COSTS;
-  }
-  const cachedData = getCache(cacheKey);
-  const targetUrl = await getGoogleSheetUrl();
-
-  // Background fetcher function
-  const fetchFresh = async () => {
-    try {
-      const res = await fetch(`${targetUrl}?sheet=${sheetName}`);
-      const freshData = await res.json();
-      if (Array.isArray(freshData)) {
-        const isDifferent = JSON.stringify(cachedData) !== JSON.stringify(freshData);
-        setCache(cacheKey, freshData);
-        if (isDifferent && typeof onFreshData === 'function') {
-          onFreshData(freshData);
-        }
-      }
-      return freshData;
-    } catch (err) {
-      console.error(`[Sheets] Error fetching sheet ${sheetName}:`, err);
-      return cachedData || [];
-    }
-  };
-
-  // If cache exists and forceRefresh is false, return cached data immediately and revalidate in background
-  if (cachedData && !forceRefresh) {
-    fetchFresh(); // SWR background revalidate
-    return cachedData;
+    data = await getFixedCosts();
+  } else if (lower === 'data' || lower === 'expenses' || lower === 'transactions') {
+    data = await getTransactions();
+  } else {
+    console.warn(`[Sheets] Unknown sheetName "${sheetName}", returning empty array.`);
+    return [];
   }
 
-  // Otherwise, await fresh data
-  return await fetchFresh();
+  if (typeof onFreshData === 'function') {
+    onFreshData(data);
+  }
+  return data;
 }
 
 /**
- * Fetch all transaction rows (Expenses) with SWR Caching
+ * Fetch all transactions (Expenses) backed by Firestore.
+ * @param {Object} [options]
+ * @returns {Promise<Array>}
  */
-async function fetchExpenses({ onFreshData = null, forceRefresh = false } = {}) {
-  const cachedData = getCache(CACHE_KEYS.EXPENSES);
-  const targetUrl = await getGoogleSheetUrl();
-
-  // Background fetcher function
-  const fetchFresh = async () => {
-    try {
-      const res = await fetch(targetUrl);
-      const freshData = await res.json();
-      if (Array.isArray(freshData)) {
-        const isDifferent = JSON.stringify(cachedData) !== JSON.stringify(freshData);
-        setCache(CACHE_KEYS.EXPENSES, freshData);
-        if (isDifferent && typeof onFreshData === 'function') {
-          onFreshData(freshData);
-        }
-      }
-      return freshData;
-    } catch (err) {
-      console.error('[Sheets] Error fetching expenses:', err);
-      return cachedData || [];
-    }
-  };
-
-  // If cache exists and forceRefresh is false, return cached data immediately and revalidate in background
-  if (cachedData && !forceRefresh) {
-    fetchFresh(); // SWR background revalidate
-    return cachedData;
+async function fetchExpenses({ onFreshData = null } = {}) {
+  const data = await getTransactions();
+  if (typeof onFreshData === 'function') {
+    onFreshData(data);
   }
-
-  // Otherwise, await fresh data
-  return await fetchFresh();
+  return data;
 }
 
 /**
- * Post a new expense to the spreadsheet and update cache
+ * Create a new transaction (Expense) backed by Firestore.
+ * @param {Object} data
+ * @returns {Promise<Object>}
  */
 async function postExpense(data) {
-  // Optimistically append to local cache if available
-  const cachedExpenses = getCache(CACHE_KEYS.EXPENSES) || [];
-  const optimisticItem = { ...data };
-  const updatedCache = [optimisticItem, ...cachedExpenses];
-  setCache(CACHE_KEYS.EXPENSES, updatedCache);
-
-  try {
-    const targetUrl = await getGoogleSheetUrl();
-    const res = await fetch(targetUrl, {
-      method: 'POST',
-      body: JSON.stringify(data)
-    });
-    // Invalidate and fetch latest accurate data
-    const fresh = await fetch(targetUrl).then(r => r.json());
-    if (Array.isArray(fresh)) {
-      setCache(CACHE_KEYS.EXPENSES, fresh);
-    }
-    return res;
-  } catch (err) {
-    console.error('[Sheets] Error posting expense:', err);
-    throw err;
-  }
+  return await createTransaction(data);
 }
 
 /**
- * Fetch Fixed Costs list with SWR caching
+ * Fetch Fixed Costs list backed by Firestore.
+ * @param {Object} [options]
+ * @returns {Promise<Array>}
  */
-async function fetchFixedCosts(options = {}) {
-  return await fetchSheet('FixedCosts', options);
+async function fetchFixedCosts({ onFreshData = null } = {}) {
+  const data = await getFixedCosts();
+  if (typeof onFreshData === 'function') {
+    onFreshData(data);
+  }
+  return data;
 }
 
 /**
- * Post a new Fixed Cost item
+ * Create a new Fixed Cost item backed by Firestore.
+ * @param {Object} itemData
+ * @returns {Promise<Object>}
  */
 async function postFixedCost(itemData) {
-  try {
-    const targetUrl = await getGoogleSheetUrl();
-    const res = await fetch(targetUrl, {
-      method: 'POST',
-      body: JSON.stringify({
-        action: 'add',
-        sheet: 'FixedCosts',
-        data: itemData
-      })
-    });
-    // Invalidate fixed costs cache
-    invalidateCache(CACHE_KEYS.FIXED_COSTS);
-    return res;
-  } catch (err) {
-    console.error('[Sheets] Error posting fixed cost:', err);
-    throw err;
-  }
+  return await createFixedCost(itemData);
 }
 
 /**
- * Delete a Fixed Cost item by id and/or name
+ * Delete a Fixed Cost item by document ID (or fallback lookup by name) backed by Firestore.
+ * @param {string} id
+ * @param {string} [name]
+ * @returns {Promise<boolean>}
  */
 async function deleteFixedCost(id, name) {
-  try {
-    const targetUrl = await getGoogleSheetUrl();
-    const res = await fetch(targetUrl, {
-      method: 'POST',
-      body: JSON.stringify({
-        action: 'delete',
-        sheet: 'FixedCosts',
-        id: id,
-        name: name
-      })
-    });
-    invalidateCache(CACHE_KEYS.FIXED_COSTS);
-    return res;
-  } catch (err) {
-    console.error('[Sheets] Error deleting fixed cost:', err);
-    throw err;
+  if (id) {
+    return await deleteFirestoreFixedCost(id);
   }
+  if (name) {
+    const all = await getFixedCosts();
+    const match = all.find(
+      (item) => String(item.name || '').trim().toLowerCase() === String(name).trim().toLowerCase()
+    );
+    if (match?.id) {
+      return await deleteFirestoreFixedCost(match.id);
+    }
+  }
+  throw new Error('ไม่พบรายการค่าใช้จ่ายคงที่ที่ต้องการลบ');
+}
+
+/**
+ * Legacy read-only helper: fetch rows directly from Google Sheets Apps Script Web App.
+ * Used exclusively by the one-time migration tool (migration.js).
+ * @param {string} [sheetName] - 'Data' (default), 'Cards', 'Categories', 'FixedCosts'
+ * @returns {Promise<Array>}
+ */
+async function fetchLegacyGoogleSheet(sheetName = 'Data') {
+  const targetUrl = await getGoogleSheetUrl();
+  if (!targetUrl) {
+    throw new Error('google_sheets.script_url is not configured in public/config.yaml');
+  }
+
+  const normalized = String(sheetName || '').trim();
+  const isDefaultData = !normalized || normalized.toLowerCase() === 'data';
+  const requestUrl = isDefaultData
+    ? targetUrl
+    : `${targetUrl}?sheet=${encodeURIComponent(normalized)}`;
+
+  const res = await fetch(requestUrl);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch legacy Google Sheet "${normalized || 'Data'}" (HTTP ${res.status})`);
+  }
+
+  const json = await res.json();
+  return Array.isArray(json) ? json : [];
 }
 
 // Explicit Exports
@@ -240,5 +202,7 @@ export {
   getCache,
   setCache,
   invalidateCache,
-  getLastSyncTime
+  clearAllCache,
+  getLastSyncTime,
+  fetchLegacyGoogleSheet
 };

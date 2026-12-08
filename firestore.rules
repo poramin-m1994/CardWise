@@ -1,0 +1,56 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Allow access only to authorized CardWise account(s).
+    // To add more users, append their email addresses to the list below, e.g.:
+    //   request.auth.token.email in ['keroro5661@gmail.com', 'other@example.com']
+    // To open access to all authenticated Firebase users instead, replace the condition with:
+    //   return request.auth != null;
+    function isAllowedUser() {
+      return request.auth != null
+        && request.auth.token.email in ['keroro5661@gmail.com'];
+    }
+
+    function isNonEmptyString(val) {
+      return val is string && val.size() > 0;
+    }
+
+    match /transactions/{docId} {
+      allow read: if isAllowedUser();
+      allow create, update: if isAllowedUser()
+        && isNonEmptyString(request.resource.data.date)
+        && request.resource.data.amount is number;
+      allow delete: if isAllowedUser();
+    }
+
+    match /cards/{docId} {
+      allow read: if isAllowedUser();
+      allow create, update: if isAllowedUser()
+        && isNonEmptyString(request.resource.data.name);
+      allow delete: if isAllowedUser();
+    }
+
+    match /categories/{docId} {
+      allow read: if isAllowedUser();
+      allow create, update: if isAllowedUser()
+        && isNonEmptyString(request.resource.data.name);
+      allow delete: if isAllowedUser();
+    }
+
+    match /fixedCosts/{docId} {
+      allow read: if isAllowedUser();
+      allow create, update: if isAllowedUser()
+        && isNonEmptyString(request.resource.data.name)
+        && request.resource.data.due_day is int
+        && request.resource.data.due_day >= 1
+        && request.resource.data.due_day <= 31;
+      allow delete: if isAllowedUser();
+    }
+
+    // Default deny all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
